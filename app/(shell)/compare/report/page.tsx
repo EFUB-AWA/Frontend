@@ -1,10 +1,11 @@
 "use client";
 
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AnalysisPanel } from "@/components/analysis/analysis-panel";
 import { CompareHeading } from "@/components/compare/compare-heading";
 import { readCompareNames, recommendedName } from "@/components/compare/compare-names";
+import { getComparisonConsult, saveComparisonConsult, type ComparisonConsult } from "@/components/compare/comparison-consult";
 import { CompareSavedModal } from "@/components/compare/compare-saved-modal";
 import { Button } from "@/components/ui/button";
 
@@ -16,13 +17,47 @@ const sections = [
   { title: "권장 계약 조건", items: ["인사이트", "인사이트", "인사이트"] },
 ];
 
+function comparisonConsultIdFrom(params: { get: (name: string) => string | null }) {
+  const raw = params.get("comparisonConsultId");
+  if (raw === null) return null;
+  const id = Number(raw);
+  return Number.isInteger(id) ? id : null;
+}
+
 function CompareReportScreen() {
   const router = useRouter();
   const params = useSearchParams();
   const names = readCompareNames(params);
   const recommended = recommendedName(names);
+  const comparisonConsultId = comparisonConsultIdFrom(params);
+  const [consult, setConsult] = useState<ComparisonConsult | null>(null);
   const [savedOpen, setSavedOpen] = useState(false);
   const query = params.toString();
+
+  useEffect(() => {
+    const accessToken: string | null = null;
+    if (accessToken === null || comparisonConsultId === null) return;
+
+    let ignore = false;
+
+    getComparisonConsult(comparisonConsultId, accessToken).then((result) => {
+      if (!ignore && result) setConsult(result);
+    });
+
+    return () => {
+      ignore = true;
+    };
+  }, [comparisonConsultId]);
+
+  async function saveReport() {
+    const accessToken: string | null = null;
+    if (accessToken === null || comparisonConsultId === null) return;
+
+    const saved = await saveComparisonConsult(comparisonConsultId, accessToken);
+    if (!saved) return;
+
+    setSavedOpen(true);
+  }
 
   return (
     <section className="analysis-result">
@@ -35,9 +70,10 @@ function CompareReportScreen() {
       <section className="analysis-block">
         <h2 className="analysis-block-title">AI 분석 종합 의견</h2>
         <AnalysisPanel variant="fill">
-          <span className="analysis-panel-note">{opinion}</span>
+          <span className="analysis-panel-note">{consult ? consult.summary : opinion}</span>
         </AnalysisPanel>
       </section>
+      {/* 주요 위험 요인, 긍정 요인, 권장 계약 조건*/}
       {sections.map((section) => (
         <section key={section.title} className="analysis-block">
           <h2 className="analysis-block-title">{section.title}</h2>
@@ -55,7 +91,7 @@ function CompareReportScreen() {
         <Button variant="gray" onClick={() => router.push(query ? `/compare/result?${query}` : "/compare/result")}>
           이전
         </Button>
-        <Button onClick={() => setSavedOpen(true)}>분석 결과 저장하기</Button>
+        <Button onClick={() => void saveReport()}>분석 결과 저장하기</Button>
       </div>
       <CompareSavedModal open={savedOpen} onClose={() => setSavedOpen(false)} />
     </section>
