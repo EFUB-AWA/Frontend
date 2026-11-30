@@ -4,13 +4,39 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 
+interface StoredAuthUser {
+  userId?: number;
+  nickname?: string;
+  email?: string;
+  profileImageUrl?: string;
+}
+
 export default function MyPage() {
   const router = useRouter();
 
-  // 프로필 상태
+  // 프로필 상태 (로그인 시 저장된 authUser가 있으면 우선 반영)
   const [nickname, setNickname] = useState('김냥냥');
   const [draftNickname, setDraftNickname] = useState('김냥냥');
+  const [email, setEmail] = useState('dfskdfhsj@naver.com');
   const [isEditingNickname, setIsEditingNickname] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+
+  useEffect(() => {
+    try {
+      const rawUser = localStorage.getItem('authUser');
+      if (!rawUser) return;
+      const parsed = JSON.parse(rawUser) as StoredAuthUser;
+      if (parsed.nickname) {
+        setNickname(parsed.nickname);
+        setDraftNickname(parsed.nickname);
+      }
+      if (parsed.email) {
+        setEmail(parsed.email);
+      }
+    } catch {
+      // 파싱 실패 시 기본값 유지
+    }
+  }, []);
 
   // 수정 모드 진입 시 인풋에 자동 포커스
   const inputRef = useRef<HTMLInputElement>(null);
@@ -28,15 +54,28 @@ export default function MyPage() {
   };
 
   // '저장' 버튼 클릭 -> 닉네임 반영 및 일반 모드로 복귀
-  const handleSaveNickname = () => {
+  const handleSaveNickname = async () => {
     const trimmed = draftNickname.trim();
     if (!trimmed) {
       alert('닉네임을 입력해주세요.');
       inputRef.current?.focus();
       return;
     }
+
+    // TODO: 닉네임 수정 API 명세가 생기면 여기서 PATCH/PUT 요청 후 응답 반영
     setNickname(trimmed);
     setIsEditingNickname(false);
+
+    try {
+      const rawUser = localStorage.getItem('authUser');
+      const currentUser = rawUser ? (JSON.parse(rawUser) as StoredAuthUser) : {};
+      localStorage.setItem(
+        'authUser',
+        JSON.stringify({ ...currentUser, nickname: trimmed })
+      );
+    } catch {
+      // 스토리지 업데이트 실패 무시
+    }
   };
 
   // Enter로 저장, Esc로 수정 취소 지원
@@ -50,10 +89,36 @@ export default function MyPage() {
     }
   };
 
-  // 로그아웃 핸들러
-  const handleLogout = () => {
-    // 필요 시 토큰/세션 정리 로직 추가
-    router.push('/');
+  // 로그아웃 핸들러 (/api/auth/logout 연동)
+  const handleLogout = async () => {
+    if (isLoggingOut) return;
+    setIsLoggingOut(true);
+
+    const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? '';
+    const accessToken = localStorage.getItem('accessToken');
+
+    try {
+      const response = await fetch(`${baseUrl}/api/auth/logout`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+        },
+      });
+
+      if (!response.ok && response.status !== 401) {
+        const errBody = await response.json().catch(() => null);
+        console.warn('로그아웃 응답 경고:', errBody?.message || response.status);
+      }
+    } catch (error) {
+      console.error('로그아웃 요청 실패:', error);
+    } finally {
+      localStorage.removeItem('accessToken');
+      localStorage.removeItem('authUser');
+      setIsLoggingOut(false);
+      router.replace('/login');
+    }
   };
 
   return (
@@ -102,7 +167,7 @@ export default function MyPage() {
                 )}
 
                 <p className="text-xs text-gray-500 truncate">
-                  카카오 로그인 (dfskdfhsj@naver.com)
+                  카카오 로그인 ({email})
                 </p>
               </div>
             </div>
@@ -157,9 +222,10 @@ export default function MyPage() {
           <button
             type="button"
             onClick={handleLogout}
-            className="px-7 py-3 bg-[#F4F5F7] hover:bg-gray-200 text-gray-700 text-xs font-semibold rounded-xl transition-colors cursor-pointer"
+            disabled={isLoggingOut}
+            className="px-7 py-3 bg-[#F4F5F7] hover:bg-gray-200 disabled:opacity-60 text-gray-700 text-xs font-semibold rounded-xl transition-colors cursor-pointer"
           >
-            로그아웃
+            {isLoggingOut ? '로그아웃 중...' : '로그아웃'}
           </button>
         </div>
       </div>
