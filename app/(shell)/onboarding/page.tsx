@@ -1,11 +1,13 @@
 // app/(shell)/onboarding/page.tsx
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 
 type Step = 'basic' | 'fund' | 'expense';
+type DropdownField = 'businessType' | 'subBusinessType' | 'region' | null;
 
 interface OnboardingForm {
   title: string;
@@ -17,12 +19,47 @@ interface OnboardingForm {
   expectedLoan: string;
   expenseMode: 'auto' | 'manual';
   monthlyLabor: string;
-  monthlyMaterial: string;
+  costRate: string;
   monthlyFixed: string;
 }
 
+// 추후 GET /api/industries, GET /api/regions 응답 구조에 맞춰 바로 교체 가능한 목업 데이터
+const BUSINESS_CATEGORIES = ['외식업', '서비스업', '소매업'] as const;
+
+const SUB_INDUSTRIES_MAP: Record<string, { id: number; name: string }[]> = {
+  외식업: [
+    { id: 1, name: '카페/디저트' },
+    { id: 2, name: '한식' },
+    { id: 3, name: '일식/중식/양식' },
+    { id: 4, name: '주점/호프' },
+  ],
+  서비스업: [
+    { id: 5, name: '미용/네일' },
+    { id: 6, name: '운동/필라테스' },
+    { id: 7, name: '스터디카페/독서실' },
+    { id: 8, name: '세탁/수선' },
+  ],
+  소매업: [
+    { id: 9, name: '소품샵/잡화' },
+    { id: 10, name: '의류/패션' },
+    { id: 11, name: '편의점/슈퍼마켓' },
+    { id: 12, name: '꽃집/식물' },
+  ],
+};
+
+const REGION_OPTIONS = [
+  { code: '11440', name: '마포구' },
+  { code: '11410', name: '서대문구' },
+  { code: '11200', name: '성동구' },
+  { code: '11680', name: '강남구' },
+];
+
 export default function OnboardingPage() {
+  const router = useRouter();
   const [currentStep, setCurrentStep] = useState<Step>('basic');
+  const [openDropdown, setOpenDropdown] = useState<DropdownField>(null);
+  const dropdownContainerRef = useRef<HTMLDivElement>(null);
+
   const [form, setForm] = useState<OnboardingForm>({
     title: '',
     businessType: '',
@@ -33,22 +70,76 @@ export default function OnboardingPage() {
     expectedLoan: '',
     expenseMode: 'manual',
     monthlyLabor: '',
-    monthlyMaterial: '',
+    costRate: '',
     monthlyFixed: '',
   });
+
+  // 드롭다운 바깥 클릭 시 자동 닫기
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (
+        dropdownContainerRef.current &&
+        !dropdownContainerRef.current.contains(e.target as Node)
+      ) {
+        setOpenDropdown(null);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
   const handleChange = (field: keyof OnboardingForm, value: string) => {
     setForm((prev) => ({ ...prev, [field]: value }));
   };
 
-  const totalExpense =
-    Number(form.monthlyLabor || 0) +
-    Number(form.monthlyMaterial || 0) +
-    Number(form.monthlyFixed || 0);
+  // 업종 선택 시 세부 업종 초기화
+  const handleSelectBusinessType = (category: string) => {
+    setForm((prev) => ({
+      ...prev,
+      businessType: category,
+      subBusinessType: '',
+    }));
+    setOpenDropdown(null);
+  };
 
-  // 각 탭이 완료되었는지 여부 확인 함수
-  const isBasicCompleted = Boolean(form.title && form.businessType && form.region);
+  // 예상 월 운영비: 월 인건비 + 기타 고정비 (매출 원가율 제외)[cite: 9]
+  const totalExpense =
+    Number(form.monthlyLabor || 0) + Number(form.monthlyFixed || 0);
+
+  // 저장하기 클릭 시 데이터 저장 후 홈(/home)으로 이동
+  const handleSave = () => {
+    const savedPayload = {
+      ...form,
+      totalExpense,
+      savedAt: new Date().toISOString(),
+    };
+
+    try {
+      const existingRaw = localStorage.getItem('onboardingConditions');
+      const existingList = existingRaw ? JSON.parse(existingRaw) : [];
+      const updatedList = Array.isArray(existingList)
+        ? [savedPayload, ...existingList]
+        : [savedPayload];
+
+      localStorage.setItem('onboardingConditions', JSON.stringify(updatedList));
+      localStorage.setItem('latestOnboardingCondition', JSON.stringify(savedPayload));
+    } catch (error) {
+      console.error('온보딩 정보 로컬 저장 실패:', error);
+    }
+
+    router.push('/home');
+  };
+
+  // 각 탭이 완료되었는지 여부 확인
+  const isBasicCompleted = Boolean(
+    form.title && form.businessType && form.subBusinessType && form.region
+  );
   const isFundCompleted = Boolean(form.availableCapital);
+
+  // 현재 선택된 업종에 해당하는 세부 업종 리스트
+  const availableSubIndustries = form.businessType
+    ? SUB_INDUSTRIES_MAP[form.businessType] || []
+    : [];
 
   return (
     <main className="min-h-screen bg-white pb-24">
@@ -66,9 +157,8 @@ export default function OnboardingPage() {
         </p>
       </div>
 
-      {/* 상단 탭 네비게이션 (완료된 단계 파란색 + 체크 표시) */}
+      {/* 상단 탭 네비게이션 */}
       <div className="flex justify-center items-center gap-3 mb-10 px-4">
-        {/* 기본 정보 탭 */}
         <button
           type="button"
           onClick={() => setCurrentStep('basic')}
@@ -81,7 +171,6 @@ export default function OnboardingPage() {
           기본 정보 {isBasicCompleted && currentStep !== 'basic' && '✓'}
         </button>
 
-        {/* 자금 탭 */}
         <button
           type="button"
           onClick={() => setCurrentStep('fund')}
@@ -94,7 +183,6 @@ export default function OnboardingPage() {
           자금 {isFundCompleted && currentStep !== 'fund' && '✓'}
         </button>
 
-        {/* 운영비 탭 */}
         <button
           type="button"
           onClick={() => setCurrentStep('expense')}
@@ -110,12 +198,14 @@ export default function OnboardingPage() {
 
       {/* 메인 콘텐츠 영역 */}
       <div className="max-w-2xl mx-auto bg-white px-4 py-2">
-        
-        {/* Step 1: 기본 정보 */}
+        {/* Step 1: 기본 정보 (리스트 선택 UI 적용) */}
         {currentStep === 'basic' && (
-          <div className="flex flex-col gap-6">
+          <div ref={dropdownContainerRef} className="flex flex-col gap-6">
+            {/* 창업 조건 제목 */}
             <div className="flex flex-col gap-2">
-              <label className="text-sm font-semibold text-gray-800">창업 조건 제목</label>
+              <label className="text-sm font-semibold text-gray-800">
+                창업 조건 제목
+              </label>
               <Input
                 placeholder="20261010 연남동"
                 value={form.title}
@@ -124,36 +214,189 @@ export default function OnboardingPage() {
               />
             </div>
 
-            <div className="flex flex-col gap-2">
+            {/* 1. 업종 드롭다운 리스트 */}
+            <div className="flex flex-col gap-2 relative">
               <label className="text-sm font-semibold text-gray-800">업종</label>
-              <Input
-                placeholder="카페/디저트, 요식업, 소품샵 등"
-                value={form.businessType}
-                onChange={(e) => handleChange('businessType', e.target.value)}
-              />
+              <button
+                type="button"
+                onClick={() =>
+                  setOpenDropdown((prev) =>
+                    prev === 'businessType' ? null : 'businessType'
+                  )
+                }
+                className={`w-full px-4 py-3.5 text-left text-sm rounded-xl border bg-white transition-colors flex items-center justify-between cursor-pointer ${
+                  openDropdown === 'businessType'
+                    ? 'border-gray-400'
+                    : 'border-gray-200 hover:border-gray-300'
+                }`}
+              >
+                <span className={form.businessType ? 'text-gray-900 font-medium' : 'text-gray-400'}>
+                  {form.businessType || '업종을 선택해 주세요.'}
+                </span>
+                <svg
+                  className={`w-4 h-4 text-gray-400 transition-transform ${
+                    openDropdown === 'businessType' ? 'rotate-180' : ''
+                  }`}
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  viewBox="0 0 24 24"
+                >
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+                </svg>
+              </button>
+
+              {openDropdown === 'businessType' && (
+                <ul className="w-full border border-gray-200 rounded-xl bg-white divide-y divide-gray-200 overflow-hidden shadow-sm">
+                  {BUSINESS_CATEGORIES.map((category) => {
+                    const isSelected = form.businessType === category;
+                    return (
+                      <li key={category}>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectBusinessType(category)}
+                          className={`w-full px-4 py-3.5 text-left text-sm transition-colors cursor-pointer ${
+                            isSelected
+                              ? 'bg-gray-100 font-semibold text-gray-900'
+                              : 'text-gray-800 hover:bg-gray-50'
+                          }`}
+                        >
+                          {category}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
             </div>
 
-            <div className="flex flex-col gap-2">
+            {/* 2. 세부 업종 드롭다운 리스트 */}
+            <div className="flex flex-col gap-2 relative">
               <label className="text-sm font-semibold text-gray-800">세부 업종</label>
-              <Input
-                placeholder="카페, 요리주점 등"
-                value={form.subBusinessType}
-                onChange={(e) => handleChange('subBusinessType', e.target.value)}
-              />
+              <button
+                type="button"
+                onClick={() => {
+                  if (!form.businessType) {
+                    alert('업종을 먼저 선택해 주세요.');
+                    return;
+                  }
+                  setOpenDropdown((prev) =>
+                    prev === 'subBusinessType' ? null : 'subBusinessType'
+                  );
+                }}
+                className={`w-full px-4 py-3.5 text-left text-sm rounded-xl border bg-white transition-colors flex items-center justify-between cursor-pointer ${
+                  openDropdown === 'subBusinessType'
+                    ? 'border-gray-400'
+                    : 'border-gray-200 hover:border-gray-300'
+                }`}
+              >
+                <span className={form.subBusinessType ? 'text-gray-900 font-medium' : 'text-gray-400'}>
+                  {form.subBusinessType || '세부 업종을 선택해 주세요.'}
+                </span>
+                <svg
+                  className={`w-4 h-4 text-gray-400 transition-transform ${
+                    openDropdown === 'subBusinessType' ? 'rotate-180' : ''
+                  }`}
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  viewBox="0 0 24 24"
+                >
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+                </svg>
+              </button>
+
+              {openDropdown === 'subBusinessType' && (
+                <ul className="w-full border border-gray-200 rounded-xl bg-white divide-y divide-gray-200 overflow-hidden shadow-sm">
+                  {availableSubIndustries.map((sub) => {
+                    const isSelected = form.subBusinessType === sub.name;
+                    return (
+                      <li key={sub.id}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleChange('subBusinessType', sub.name);
+                            setOpenDropdown(null);
+                          }}
+                          className={`w-full px-4 py-3.5 text-left text-sm transition-colors cursor-pointer ${
+                            isSelected
+                              ? 'bg-gray-100 font-semibold text-gray-900'
+                              : 'text-gray-800 hover:bg-gray-50'
+                          }`}
+                        >
+                          {sub.name}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
             </div>
 
-            <div className="flex flex-col gap-2">
+            {/* 3. 희망 지역 드롭다운 리스트 */}
+            <div className="flex flex-col gap-2 relative">
               <label className="text-sm font-semibold text-gray-800">희망 지역</label>
-              <Input
-                placeholder="서울시 마포구, 서울시 서대문구 등"
-                value={form.region}
-                onChange={(e) => handleChange('region', e.target.value)}
-              />
+              <button
+                type="button"
+                onClick={() =>
+                  setOpenDropdown((prev) => (prev === 'region' ? null : 'region'))
+                }
+                className={`w-full px-4 py-3.5 text-left text-sm rounded-xl border bg-white transition-colors flex items-center justify-between cursor-pointer ${
+                  openDropdown === 'region'
+                    ? 'border-gray-400'
+                    : 'border-gray-200 hover:border-gray-300'
+                }`}
+              >
+                <span className={form.region ? 'text-gray-900 font-medium' : 'text-gray-400'}>
+                  {form.region || '창업 희망 지역을 선택해 주세요.'}
+                </span>
+                <svg
+                  className={`w-4 h-4 text-gray-400 transition-transform ${
+                    openDropdown === 'region' ? 'rotate-180' : ''
+                  }`}
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  viewBox="0 0 24 24"
+                >
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+                </svg>
+              </button>
+
+              {openDropdown === 'region' && (
+                <ul className="w-full border border-gray-200 rounded-xl bg-white divide-y divide-gray-200 overflow-hidden shadow-sm">
+                  {REGION_OPTIONS.map((regionItem) => {
+                    const isSelected = form.region === regionItem.name;
+                    return (
+                      <li key={regionItem.code}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleChange('region', regionItem.name);
+                            setOpenDropdown(null);
+                          }}
+                          className={`w-full px-4 py-3.5 text-left text-sm transition-colors cursor-pointer ${
+                            isSelected
+                              ? 'bg-gray-100 font-semibold text-gray-900'
+                              : 'text-gray-800 hover:bg-gray-50'
+                          }`}
+                        >
+                          {regionItem.name}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
             </div>
 
             {/* 버튼 가운데 정렬 */}
             <div className="flex justify-center pt-8">
-              <Button variant="black" onClick={() => setCurrentStep('fund')} className="w-full md:w-auto px-12 py-3.5 rounded-xl font-medium bg-[#111] text-white hover:bg-black">
+              <Button
+                variant="black"
+                onClick={() => setCurrentStep('fund')}
+                className="w-full md:w-auto px-12 py-3.5 rounded-xl font-medium bg-[#111] text-white hover:bg-black"
+              >
                 다음으로
               </Button>
             </div>
@@ -164,7 +407,9 @@ export default function OnboardingPage() {
         {currentStep === 'fund' && (
           <div className="flex flex-col gap-6">
             <div className="flex flex-col gap-2">
-              <label className="text-sm font-semibold text-gray-800">현재 내가 보유하고 있는 자금</label>
+              <label className="text-sm font-semibold text-gray-800">
+                현재 내가 보유하고 있는 자금
+              </label>
               <Input
                 placeholder="숫자만 입력"
                 unit="0원"
@@ -174,7 +419,9 @@ export default function OnboardingPage() {
             </div>
 
             <div className="flex flex-col gap-2">
-              <label className="text-sm font-semibold text-gray-800">창업에 사용할 수 있는 자금</label>
+              <label className="text-sm font-semibold text-gray-800">
+                창업에 사용할 수 있는 자금
+              </label>
               <Input
                 placeholder="숫자만 입력"
                 unit="0원"
@@ -184,7 +431,9 @@ export default function OnboardingPage() {
             </div>
 
             <div className="flex flex-col gap-2">
-              <label className="text-sm font-semibold text-gray-800">대출 예정 금액</label>
+              <label className="text-sm font-semibold text-gray-800">
+                대출 예정 금액
+              </label>
               <Input
                 placeholder="숫자만 입력"
                 unit="0원"
@@ -193,12 +442,19 @@ export default function OnboardingPage() {
               />
             </div>
 
-            {/* 버튼 가운데 정렬 (간격 유지) */}
             <div className="flex justify-center gap-4 pt-8">
-              <Button variant="gray" onClick={() => setCurrentStep('basic')} className="w-1/2 md:w-40 py-3.5 rounded-xl font-medium bg-gray-100 text-gray-700 hover:bg-gray-200">
+              <Button
+                variant="gray"
+                onClick={() => setCurrentStep('basic')}
+                className="w-1/2 md:w-40 py-3.5 rounded-xl font-medium bg-gray-100 text-gray-700 hover:bg-gray-200"
+              >
                 이전
               </Button>
-              <Button variant="black" onClick={() => setCurrentStep('expense')} className="w-1/2 md:w-40 py-3.5 rounded-xl font-medium bg-[#111] text-white hover:bg-black">
+              <Button
+                variant="black"
+                onClick={() => setCurrentStep('expense')}
+                className="w-1/2 md:w-40 py-3.5 rounded-xl font-medium bg-[#111] text-white hover:bg-black"
+              >
                 다음으로
               </Button>
             </div>
@@ -208,7 +464,6 @@ export default function OnboardingPage() {
         {/* Step 3: 운영비 */}
         {currentStep === 'expense' && (
           <div className="flex flex-col gap-6">
-            {/* 상단 서브 토글 버튼 */}
             <div className="flex gap-2 p-1 bg-gray-50/60 rounded-xl mb-2">
               <button
                 type="button"
@@ -245,17 +500,19 @@ export default function OnboardingPage() {
             </div>
 
             <div className="flex flex-col gap-2">
-              <label className="text-sm font-semibold text-gray-800">재료비</label>
+              <label className="text-sm font-semibold text-gray-800">매출 원가율</label>
               <Input
                 placeholder="숫자만 입력"
-                unit="0원"
-                value={form.monthlyMaterial}
-                onChange={(e) => handleChange('monthlyMaterial', e.target.value)}
+                unit="0%"
+                value={form.costRate}
+                onChange={(e) => handleChange('costRate', e.target.value)}
               />
             </div>
 
             <div className="flex flex-col gap-2">
-              <label className="text-sm font-semibold text-gray-800">기타 고정비 (임대료, 관리비 등)</label>
+              <label className="text-sm font-semibold text-gray-800">
+                기타 고정비 (임대료, 관리비 등)
+              </label>
               <Input
                 placeholder="숫자만 입력"
                 unit="0원"
@@ -264,7 +521,6 @@ export default function OnboardingPage() {
               />
             </div>
 
-            {/* 예상 월 운영비 결과 박스 */}
             <div className="mt-4 p-5 bg-gray-50/80 rounded-2xl border border-gray-100 flex flex-col gap-3">
               <div className="flex items-center justify-between">
                 <span className="text-sm font-bold text-gray-800 flex items-center gap-1.5">
@@ -276,25 +532,30 @@ export default function OnboardingPage() {
               </div>
               <div className="flex flex-col md:flex-row md:items-center justify-between pt-2 border-t border-gray-200/60 gap-2">
                 <div className="text-xl font-bold text-gray-900">
-                  총 <span className="text-blue-600 font-extrabold">{totalExpense.toLocaleString()}</span> 만원
+                  총{' '}
+                  <span className="text-blue-600 font-extrabold">
+                    {totalExpense.toLocaleString()}
+                  </span>{' '}
+                  만원
                 </div>
                 <div className="text-xs text-gray-500">
-                  인건비 {form.monthlyLabor || 0} 만원 + 재료비 {form.monthlyMaterial || 0} 만원 + 기타 고정비 {form.monthlyFixed || 0} 만원
+                  인건비 {form.monthlyLabor || 0} 만원 + 기타 고정비{' '}
+                  {form.monthlyFixed || 0} 만원
                 </div>
               </div>
             </div>
 
-            {/* 버튼 가운데 정렬 (간격 유지) */}
             <div className="flex justify-center gap-4 pt-8">
-              <Button variant="gray" onClick={() => setCurrentStep('fund')} className="w-1/2 md:w-40 py-3.5 rounded-xl font-medium bg-gray-100 text-gray-700 hover:bg-gray-200">
+              <Button
+                variant="gray"
+                onClick={() => setCurrentStep('fund')}
+                className="w-1/2 md:w-40 py-3.5 rounded-xl font-medium bg-gray-100 text-gray-700 hover:bg-gray-200"
+              >
                 이전
               </Button>
               <Button
                 variant="black"
-                onClick={() => {
-                  alert('온보딩 정보가 성공적으로 저장되었습니다!');
-                  console.log('Final Form Data:', form);
-                }}
+                onClick={handleSave}
                 className="w-1/2 md:w-40 py-3.5 rounded-xl font-medium bg-[#111] text-white hover:bg-black"
               >
                 저장하기
@@ -302,7 +563,6 @@ export default function OnboardingPage() {
             </div>
           </div>
         )}
-
       </div>
     </main>
   );
