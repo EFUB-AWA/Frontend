@@ -59,7 +59,7 @@ type MonthSeries = {
   label: string;
   color: string;
   marker: string;
-  values: number[];
+  values: (number | null)[];
 };
 
 type PropertyAnalysis = {
@@ -162,6 +162,120 @@ async function getPropertyAnalysis(propertyAnalysisId: number, accessToken: stri
   return analysis;
 }
 
+type StressScenario = {
+  stressTestId: number;
+  salesDeclineRate: number;
+  depletionStatus: string;
+  depletionMonthIndex: number | null;
+  safetyScore: number;
+  safetyGrade: string;
+};
+
+type StressList = {
+  propertyAnalysisId: number;
+  scenarios: StressScenario[];
+};
+
+type StressDetail = {
+  stressTestId: number;
+  propertyAnalysisId: number;
+  salesDeclineRate: number;
+  depletionStatus: string;
+  depletionMonthIndex: number | null;
+  safetyScore: number;
+  safetyGrade: string;
+};
+
+type CashFlow = {
+  monthIndex: number;
+  openingCash: number;
+  sales: number;
+  variableCost: number;
+  fixedCost: number;
+  loanInterest: number;
+  loanPrincipal: number;
+  netCashFlow: number;
+  closingCash: number;
+};
+
+type CashFlowResponse = {
+  stressTestId: number;
+  salesDeclineRate: number;
+  cashFlows: CashFlow[];
+};
+
+function isNotDepleted(detail: StressDetail) {
+  return detail.depletionStatus === "NOT_DEPLETED" || detail.depletionMonthIndex === null;
+}
+
+function survivalLabel(detail: StressDetail) {
+  if (isNotDepleted(detail)) return "12개월 이상";
+  return `창업 후 ${detail.depletionMonthIndex}개월 차`;
+}
+
+function depletionLabel(detail: StressDetail) {
+  if (isNotDepleted(detail)) return "12개월 내 미소진";
+  return `창업 후 ${detail.depletionMonthIndex}개월 차`;
+}
+
+function monthValue(cashFlows: CashFlow[], pick: (row: CashFlow) => number) {
+  const values = Array.from({ length: 12 }, () => null as number | null);
+  cashFlows.forEach((row) => {
+    if (row.monthIndex >= 1 && row.monthIndex <= 12) values[row.monthIndex - 1] = pick(row);
+  });
+  return values;
+}
+
+function scaleToAxis(groups: (number | null)[][]) {
+  const numbers = groups.flat().filter((value): value is number => value !== null);
+  const min = Math.min(...numbers, 0);
+  const max = Math.max(...numbers, 0);
+  const span = max - min || 1;
+  return groups.map((group) => group.map((value) => (value === null ? null : ((value - min) / span) * 100)));
+}
+
+async function getStressScenarios(propertyAnalysisId: number, accessToken: string) {
+  const response = await fetch(`/api/property-analyses/${propertyAnalysisId}/stress-tests`, {
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+  });
+
+  if (response.status !== 200) return [];
+
+  const list = (await response.json()) as StressList;
+  return list.scenarios;
+}
+
+async function getStressDetail(propertyAnalysisId: number, stressTestId: number, accessToken: string) {
+  const response = await fetch(`/api/property-analyses/${propertyAnalysisId}/stress-tests/${stressTestId}`, {
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+  });
+
+  if (response.status !== 200) return null;
+
+  const detail = (await response.json()) as StressDetail;
+  return detail;
+}
+
+async function getCashFlows(stressTestId: number, accessToken: string) {
+  const response = await fetch(`/api/stress-tests/${stressTestId}/cash-flows`, {
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+  });
+
+  if (response.status !== 200) return [];
+
+  const body = (await response.json()) as CashFlowResponse;
+  return body.cashFlows;
+}
+
 function plotY(value: number) {
   return plotTop + plotHeight * (1 - value / 100);
 }
@@ -227,8 +341,10 @@ function MonthChart({ series, tall = false }: { series: MonthSeries[]; tall?: bo
         {series.map((item) => (
           <polyline
             key={item.label}
-            points={item.values.map((value, index) => `${monthX[index]},${plotY(value)}`).join(" ")}
-            fill="none"
+            points={item.values
+              .map((value, index) => (value === null ? null : `${monthX[index]},${plotY(value)}`))
+              .filter((point) => point !== null)
+              .join(" ")} fill="none"
             stroke={item.color}
             strokeWidth={2}
             vectorEffect="non-scaling-stroke"
@@ -236,17 +352,19 @@ function MonthChart({ series, tall = false }: { series: MonthSeries[]; tall?: bo
         ))}
       </svg>
       {series.map((item) =>
-        item.values.map((value, index) => (
-          <span
-            key={`${item.label}-${months[index]}`}
-            className="month-chart-dot"
-            style={{
-              left: `${(monthX[index] / chartWidth) * 100}%`,
-              top: plotY(value),
-              borderColor: item.color,
-            }}
-          />
-        )),
+        item.values.map((value, index) =>
+          value === null ? null : (
+            <span
+              key={`${item.label}-${months[index]}`}
+              className="month-chart-dot"
+              style={{
+                left: `${(monthX[index] / chartWidth) * 100}%`,
+                top: plotY(value),
+                borderColor: item.color,
+              }}
+            />
+          ),
+        ),
       )}
       {tall ? (
         <div className="month-chart-pills">
@@ -304,6 +422,9 @@ export function AnalysisResultScreen() {
   const [analysis, setAnalysis] = useState<PropertyAnalysis | null>(null);
   const [leaveOpen, setLeaveOpen] = useState(false);
   const [preset, setPreset] = useState("0%");
+  const [scenarios, setScenarios] = useState<StressScenario[]>([]);
+  const [stressDetail, setStressDetail] = useState<StressDetail | null>(null);
+  const [cashFlows, setCashFlows] = useState<CashFlow[]>([]);
 
   useEffect(() => {
     if (!saved) return;
@@ -318,6 +439,10 @@ export function AnalysisResultScreen() {
 
     let ignore = false;
 
+    getStressScenarios(propertyAnalysisId, accessToken).then((result) => {
+      if (!ignore) setScenarios(result);
+    });
+
     getPropertyAnalysis(propertyAnalysisId, accessToken).then((result) => {
       if (!ignore && result) setAnalysis(result);
     });
@@ -325,7 +450,7 @@ export function AnalysisResultScreen() {
     return () => {
       ignore = true;
     };
-  }, [propertyAnalysisId]);
+  }, [preset, propertyAnalysisId, scenarios]);
 
   const summary = analysis?.summary;
   const breakEven = summary ? manWon(summary.breakEvenSales) : "";
@@ -394,14 +519,14 @@ export function AnalysisResultScreen() {
             {/*
               그래프는 연결 아직 안했음
               monthlyProfitForecast는 month(YYYY-MM), operatingProfitWon(원).
-              매물별 월별 예상 수익은 추가 보완 예정이다.
+              매물별 월별 예상 수익은 추가 보완 예정
               화면 축은 1월~12월이라 배열을 그대로 올리지 않고 없으면 [].
             */}
           </section>
           <section className="analysis-block">
             <h2 className="analysis-block-title">상권 분석</h2>
             {/*
-              그래프는 연결하지 않는다.
+              그래프
               commercialTrend.points는 분기. quarterCode 20262는 2026년 2분기.
               reportedSalesAmountWon은 원, openingRatePercent와 closureRatePercent는 퍼센트.
               기록이 없으면 commercialTrend는 null이고, 지표가 없으면 그 값만 null.
@@ -429,14 +554,13 @@ export function AnalysisResultScreen() {
             목록 GET /api/property-analyses/{propertyAnalysisId}/stress-tests
             상세 GET /api/property-analyses/{propertyAnalysisId}/stress-tests/{stressTestId}
             월별 현금흐름 GET /api/stress-tests/{stressTestId}/cash-flows
-            상세에 있는 필드는 감소율, 소진 여부, 소진 개월 차, 안정성 점수, 안정성 등급뿐.
-            카드의 예상 매출, 월 손익 필드는 없다. 생존 가능 기간은 추가 보완 예정.
-            미소진 문구는 무슨 말인지 모르겠음.
-            월별 현금흐름이 운영 자금 변화 그래프인지도, sales와 netCashFlow 중 어느 선인지도 없음.
+            
+            생존 가능 기간은 추가 보완 예정.
+            
             monthIndex는 개월 차이고 화면 축은 1월~12월. 공지상 기간은 12개월.
             시나리오 비교 UI는 아직 없음.
-            직접 입력은 제외, 감소율은 0, 10, 20, 30.
-            운영 자금 변화 선 색만 피그마에 있음. 예상 매출 #00bf63, 월 손익 #f59e0b.
+      
+            예상 매출 #00bf63, 월 손익 #f59e0b.
           */}
           <div className="stress-controls">
             {stressPresets.map((label) => (
@@ -451,12 +575,39 @@ export function AnalysisResultScreen() {
             ))}
           </div>
           <div className="summary-row">
-            {["예상 매출", "월 손익", "생존 가능 기간", "자금 소진 예상 일자"].map((label) => (
-              <SummaryCard key={label} label={label} value="" tone="brand" />
-            ))}
+            {/* 예상 매출과 월 손익*/}
+            <SummaryCard label="예상 매출" value="" tone="brand" />
+            <SummaryCard label="월 손익" value="" tone="brand" />
+            <SummaryCard label="생존 가능 기간" value={stressDetail ? survivalLabel(stressDetail) : ""} tone="brand" />
+            <SummaryCard label="자금 소진 예상 일자" value={stressDetail ? depletionLabel(stressDetail) : ""} tone="brand" />
           </div>
           <section className="analysis-block">
             <h2 className="analysis-block-title">운영 자금 변화</h2>
+            {/*예상 매출은 sales. 월 손익은 sales - variableCost - fixedCost.*/}
+            {cashFlows.length > 0 ? (
+              <MonthChart
+                tall
+                series={(() => {
+                  const sales = monthValue(cashFlows, (row) => row.sales);
+                  const profit = monthValue(cashFlows, (row) => row.sales - row.variableCost - row.fixedCost);
+                  const [scaledSales, scaledProfit] = scaleToAxis([sales, profit]);
+                  return [
+                    {
+                      label: "예상 매출",
+                      color: "#00bf63",
+                      marker: "/icon.svg/chart-marker-green.svg",
+                      values: scaledSales,
+                    },
+                    {
+                      label: "월 손익",
+                      color: "#f59e0b",
+                      marker: "/icon.svg/chart-marker-amber.svg",
+                      values: scaledProfit,
+                    },
+                  ];
+                })()}
+              />
+            ) : null}
           </section>
           <section className="analysis-block">
             <h2 className="analysis-block-title">시나리오 비교</h2>
@@ -469,7 +620,7 @@ export function AnalysisResultScreen() {
       ) : null}
       {tab === "consulting" ? (
         <>
-          {/* 후보 매물 AI 컨설팅 응답 필드를 받아야한다*/}
+          {/* 후보 매물 AI 컨설팅 응답 필드*/}
           <section className="analysis-block">
             <h2 className="analysis-block-title">종합 의견</h2>
             <AnalysisPanel variant="fill">{null}</AnalysisPanel>
