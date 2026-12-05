@@ -143,19 +143,16 @@ const emptyFunds: FundRow[] = [
   { label: "예상매출", amount: "" },
 ];
 
-// 로그인 전 accessToken은 null. 값이 생기면 Bearer
-// 주소의 [id]를 propertyAnalysisId로. (확인 다시 해야함)
+// GET /api/property-analyses/{propertyAnalysisId}
 async function getPropertyAnalysis(propertyAnalysisId: number, accessToken: string) {
-  const response = await fetch(`/api/property-analyses/${propertyAnalysisId}`, {
+  const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
+  const response = await fetch(`${baseUrl}/api/property-analyses/${propertyAnalysisId}`, {
     method: "GET",
     headers: {
       Authorization: `Bearer ${accessToken}`,
     },
   });
 
-  // 401 INVALID_ACCESS_TOKEN, 404 PROPERTY_ANALYSIS_NOT_FOUND,
-  // 409 ANALYSIS_NOT_COMPLETED, 500 INTERNAL_SERVER_ERROR.
-  // path는 /financial, 호출 주소는 /api/property-analyses/{propertyAnalysisId}
   if (response.status !== 200) return null;
 
   const analysis = (await response.json()) as PropertyAnalysis;
@@ -234,8 +231,10 @@ function scaleToAxis(groups: (number | null)[][]) {
   return groups.map((group) => group.map((value) => (value === null ? null : ((value - min) / span) * 100)));
 }
 
+// GET /api/property-analyses/{propertyAnalysisId}/stress-tests
 async function getStressScenarios(propertyAnalysisId: number, accessToken: string) {
-  const response = await fetch(`/api/property-analyses/${propertyAnalysisId}/stress-tests`, {
+  const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
+  const response = await fetch(`${baseUrl}/api/property-analyses/${propertyAnalysisId}/stress-tests`, {
     method: "GET",
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -248,8 +247,10 @@ async function getStressScenarios(propertyAnalysisId: number, accessToken: strin
   return list.scenarios;
 }
 
+// GET /api/property-analyses/{propertyAnalysisId}/stress-tests/{stressTestId}
 async function getStressDetail(propertyAnalysisId: number, stressTestId: number, accessToken: string) {
-  const response = await fetch(`/api/property-analyses/${propertyAnalysisId}/stress-tests/${stressTestId}`, {
+  const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
+  const response = await fetch(`${baseUrl}/api/property-analyses/${propertyAnalysisId}/stress-tests/${stressTestId}`, {
     method: "GET",
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -262,8 +263,10 @@ async function getStressDetail(propertyAnalysisId: number, stressTestId: number,
   return detail;
 }
 
+// GET /api/stress-tests/{stressTestId}/cash-flows
 async function getCashFlows(stressTestId: number, accessToken: string) {
-  const response = await fetch(`/api/stress-tests/${stressTestId}/cash-flows`, {
+  const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
+  const response = await fetch(`${baseUrl}/api/stress-tests/${stressTestId}/cash-flows`, {
     method: "GET",
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -433,24 +436,35 @@ export function AnalysisResultScreen() {
     return () => window.clearTimeout(timer);
   }, [saved]);
 
-  useEffect(() => {
-    const accessToken: string | null = null;
-    if (accessToken === null || !Number.isInteger(propertyAnalysisId)) return;
+useEffect(() => {
+  const accessToken = window.localStorage.getItem("accessToken");
+  if (!accessToken || !Number.isInteger(propertyAnalysisId)) return;
 
-    let ignore = false;
+  let ignore = false;
+  const rate = Number(preset.replace("%", ""));
 
-    getStressScenarios(propertyAnalysisId, accessToken).then((result) => {
-      if (!ignore) setScenarios(result);
-    });
+  getPropertyAnalysis(propertyAnalysisId, accessToken).then((result) => {
+    if (!ignore && result) setAnalysis(result);
+  });
 
-    getPropertyAnalysis(propertyAnalysisId, accessToken).then((result) => {
-      if (!ignore && result) setAnalysis(result);
-    });
+  getStressScenarios(propertyAnalysisId, accessToken).then(async (result) => {
+    if (ignore) return;
+    setScenarios(result);
 
-    return () => {
-      ignore = true;
-    };
-  }, [preset, propertyAnalysisId, scenarios]);
+    const scenario = result.find((item) => item.salesDeclineRate === rate);
+    if (!scenario) return;
+
+    const detail = await getStressDetail(propertyAnalysisId, scenario.stressTestId, accessToken);
+    if (!ignore) setStressDetail(detail);
+
+    const flows = await getCashFlows(scenario.stressTestId, accessToken);
+    if (!ignore) setCashFlows(flows);
+  });
+
+  return () => {
+    ignore = true;
+  };
+}, [preset, propertyAnalysisId]);
 
   const summary = analysis?.summary;
   const breakEven = summary ? manWon(summary.breakEvenSales) : "";
