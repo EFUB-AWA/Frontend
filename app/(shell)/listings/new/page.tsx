@@ -121,7 +121,8 @@ type StartupConditionResponse = {
 };
 
 async function getMyStartupCondition(accessToken: string) {
-  const response = await fetch("/api/startup-conditions/me", {
+  const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
+  const response = await fetch(`${baseUrl}/api/startup-conditions/me`, {
     method: "GET",
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -135,7 +136,8 @@ async function getMyStartupCondition(accessToken: string) {
 }
 
 async function createProperty(body: CreatePropertyBody, accessToken: string) {
-  const response = await fetch("/api/properties", {
+  const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
+  const response = await fetch(`${baseUrl}/api/properties`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -420,8 +422,8 @@ export default function NewListingPage() {
   }
 
 async function registerProperty() {
-  const accessToken: string | null = null;
-  if (!mapPoint || accessToken === null) return;
+  const accessToken = window.localStorage.getItem("accessToken");
+  if (!mapPoint || !accessToken) return;
 
   const startupCondition = await getMyStartupCondition(accessToken);
   if (!startupCondition) return;
