@@ -35,8 +35,8 @@ function CompareReportScreen() {
   const query = params.toString();
 
   useEffect(() => {
-    const accessToken: string | null = null;
-    if (accessToken === null || comparisonConsultId === null) return;
+    const accessToken = window.localStorage.getItem("accessToken");
+    if (!accessToken || comparisonConsultId === null) return;
 
     let ignore = false;
 

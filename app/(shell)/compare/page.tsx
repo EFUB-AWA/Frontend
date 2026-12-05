@@ -58,8 +58,10 @@ function propertyDetail(item: PropertyItem) {
   return `${item.address} · ${item.addressDetail}`;
 }
 
+// GET /api/startup-conditions/me
 async function getMyStartupConditionId(accessToken: string) {
-  const response = await fetch("/api/startup-conditions/me", {
+  const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
+  const response = await fetch(`${baseUrl}/api/startup-conditions/me`, {
     method: "GET",
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -72,8 +74,10 @@ async function getMyStartupConditionId(accessToken: string) {
   return condition.startupConditionId;
 }
 
+// GET /api/startup-conditions/{startupConditionId}/properties
 async function getProperties(startupConditionId: number, accessToken: string) {
-  const response = await fetch(`/api/startup-conditions/${startupConditionId}/properties`, {
+  const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
+  const response = await fetch(`${baseUrl}/api/startup-conditions/${startupConditionId}/properties`, {
     method: "GET",
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -86,8 +90,10 @@ async function getProperties(startupConditionId: number, accessToken: string) {
   return list.properties;
 }
 
+// POST /api/consultations/comparisons
 async function createComparison(propertyIds: number[], accessToken: string) {
-  const response = await fetch("/api/consultations/comparisons", {
+  const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
+  const response = await fetch(`${baseUrl}/api/consultations/comparisons`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -113,9 +119,8 @@ export default function ComparePage() {
   const [chips, setChips] = useState<CompareChip[]>([]);
 
   useEffect(() => {
-    // 로그인 전이라 accessToken은 null. 값이 생기면 Bearer 뒤에 삽입.
-    const accessToken: string | null = null;
-    if (accessToken === null) return;
+    const accessToken = window.localStorage.getItem("accessToken");
+    if (!accessToken) return;
 
     let ignore = false;
 
@@ -172,9 +177,9 @@ export default function ComparePage() {
 
   async function startComparison() {
     // 비교 분석 이름은 생성 요청에 없음. 2개 이상 3개 이하
-    const accessToken: string | null = null;
+    const accessToken = window.localStorage.getItem("accessToken");
     const propertyIds = chips.filter((chip) => chip.included).map((chip) => Number(chip.id));
-    if (accessToken === null || propertyIds.length < 2 || propertyIds.length > 3) return;
+    if (!accessToken || propertyIds.length < 2 || propertyIds.length > 3) return;
 
     const created = await createComparison(propertyIds, accessToken);
     if (!created) return;

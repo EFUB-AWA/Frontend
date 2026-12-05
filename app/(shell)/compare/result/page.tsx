@@ -30,8 +30,8 @@ function CompareResultScreen() {
 
   useEffect(() => {
     // 로그인 전이라 accessToken은 null.
-    const accessToken: string | null = null;
-    if (accessToken === null || comparisonConsultId === null) return;
+    const accessToken = window.localStorage.getItem("accessToken");
+    if (!accessToken || comparisonConsultId === null) return;
 
     let ignore = false;
 

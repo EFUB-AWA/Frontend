@@ -32,11 +32,13 @@ export type ComparisonConsultSave = {
 };
 
 
+// GET /api/consultations/comparisons
 export async function getComparisonConsultList(accessToken: string, nextCursor?: number) {
+  const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
   const query = new URLSearchParams({ size: "10" });
   if (nextCursor !== undefined) query.set("cursor", String(nextCursor));
 
-  const response = await fetch(`/api/consultations/comparisons?${query.toString()}`, {
+  const response = await fetch(`${baseUrl}/api/consultations/comparisons?${query.toString()}`, {
     method: "GET",
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -49,8 +51,10 @@ export async function getComparisonConsultList(accessToken: string, nextCursor?:
   return list;
 }
 
+// GET /api/consultations/comparisons/{comparisonConsultId}
 export async function getComparisonConsult(comparisonConsultId: number, accessToken: string) {
-  const response = await fetch(`/api/consultations/comparisons/${comparisonConsultId}`, {
+  const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
+  const response = await fetch(`${baseUrl}/api/consultations/comparisons/${comparisonConsultId}`, {
     method: "GET",
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -63,8 +67,10 @@ export async function getComparisonConsult(comparisonConsultId: number, accessTo
   return consult;
 }
 
+// POST /api/consultations/comparisons/{comparisonConsultId}/save
 export async function saveComparisonConsult(comparisonConsultId: number, accessToken: string) {
-  const response = await fetch(`/api/consultations/comparisons/${comparisonConsultId}/save`, {
+  const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
+  const response = await fetch(`${baseUrl}/api/consultations/comparisons/${comparisonConsultId}/save`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${accessToken}`,
