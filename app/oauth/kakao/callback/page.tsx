@@ -1,4 +1,4 @@
-// app/auth/kakao/callback/page.tsx
+// app/oauth/kakao/callback/page.tsx
 'use client';
 
 import React, { useEffect, useRef, useState, Suspense } from 'react';
