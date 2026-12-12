@@ -1,26 +1,33 @@
+// app/login/page.tsx
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 
 export default function LoginPage() {
-  const handleKakaoLogin = () => {
-    const REST_API_KEY = process.env.NEXT_PUBLIC_KAKAO_REST_API_KEY;
-    const REDIRECT_URI = process.env.NEXT_PUBLIC_KAKAO_REDIRECT_URI;
+  const [isRedirecting, setIsRedirecting] = useState(false);
 
-    if (!REST_API_KEY || !REDIRECT_URI) {
-      alert('환경변수(.env.local) 설정을 확인해주세요.');
+  const handleKakaoLogin = () => {
+    const restApiKey = process.env.NEXT_PUBLIC_KAKAO_REST_API_KEY;
+    const redirectUri = process.env.NEXT_PUBLIC_KAKAO_REDIRECT_URI;
+
+    if (!restApiKey || !redirectUri) {
+      alert(
+        '.env.local에 NEXT_PUBLIC_KAKAO_REST_API_KEY와 NEXT_PUBLIC_KAKAO_REDIRECT_URI를 설정해주세요.'
+      );
       return;
     }
 
-    // 카카오 공식 인가 코드 요청 URL
-    const kakaoAuthUrl = `https://kauth.kakao.com/oauth/authorize?client_id=${REST_API_KEY}&redirect_uri=${encodeURIComponent(
-      REDIRECT_URI
-    )}&response_type=code`;
+    setIsRedirecting(true);
 
-    // 카카오 로그인 페이지로 이동
-    window.location.href = kakaoAuthUrl;
+    const params = new URLSearchParams({
+      client_id: restApiKey,
+      redirect_uri: redirectUri,
+      response_type: 'code',
+    });
+
+    window.location.href = `https://kauth.kakao.com/oauth/authorize?${params.toString()}`;
   };
 
   return (
@@ -49,16 +56,25 @@ export default function LoginPage() {
         <button
           type="button"
           onClick={handleKakaoLogin}
-          className="w-full py-3.5 px-5 bg-[#FEE500] hover:bg-[#F5DC00] active:bg-[#EBD300] text-[#191919] font-semibold text-sm sm:text-base rounded-xl flex items-center justify-center gap-2.5 transition-colors cursor-pointer"
+          disabled={isRedirecting}
+          className="w-full py-3.5 px-5 bg-[#FEE500] hover:bg-[#F5DC00] active:bg-[#EBD300] disabled:opacity-60 text-[#191919] font-semibold text-sm sm:text-base rounded-xl flex items-center justify-center gap-2.5 transition-colors cursor-pointer"
         >
-          <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24" fill="#191919">
+          <svg
+            className="w-5 h-5 shrink-0"
+            viewBox="0 0 24 24"
+            fill="#191919"
+            aria-hidden="true"
+          >
             <path d="M12 3C6.477 3 2 6.463 2 10.731c0 2.723 1.802 5.115 4.518 6.473-.199.742-.721 2.688-.826 3.103-.13.516.189.509.398.37.164-.109 2.607-1.769 3.663-2.487.734.104 1.484.159 2.247.159 5.523 0 10-3.463 10-7.618C22 6.463 17.523 3 12 3z" />
           </svg>
-          <span>카카오로 시작하기</span>
+          <span>{isRedirecting ? '카카오로 이동 중...' : '카카오로 시작하기'}</span>
         </button>
 
         <div className="mt-7 pt-6 border-t border-gray-100">
-          <Link href="/" className="text-xs text-gray-400 hover:text-gray-600 transition-colors">
+          <Link
+            href="/"
+            className="text-xs text-gray-400 hover:text-gray-600 transition-colors"
+          >
             메인 화면으로 돌아가기
           </Link>
         </div>
