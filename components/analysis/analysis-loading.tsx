@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 const DOT_MS = 500;
@@ -12,13 +12,18 @@ export type AnalysisLoadingProps = {
   cardTitle: string;
   steps: readonly string[];
   nextHref?: string;
-  whenReady?: Promise<unknown>;
+  errorMessage?: string | null;
 };
 
-export function AnalysisLoading({ title, cardTitle, steps, nextHref, whenReady }: AnalysisLoadingProps) {
+export function AnalysisLoading({ title, cardTitle, steps, nextHref, errorMessage }: AnalysisLoadingProps) {
   const router = useRouter();
+  const destinationRef = useRef(nextHref);
+  const errorRef = useRef(errorMessage);
+  destinationRef.current = nextHref;
+  errorRef.current = errorMessage;
   const [activeDot, setActiveDot] = useState(1);
   const [completed, setCompleted] = useState(0);
+  const [error, setError] = useState<string | null>(errorMessage ?? null);
 
   useEffect(() => {
     const media = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -32,49 +37,41 @@ export function AnalysisLoading({ title, cardTitle, steps, nextHref, whenReady }
   }, []);
 
   useEffect(() => {
+    setError(errorMessage ?? null);
+  }, [errorMessage]);
+
+  useEffect(() => {
     let active = true;
     let completedCount = 0;
-    let settled = false;
-    let finished = false;
-    let finishTimer = 0;
     const total = steps.length;
-    const ready = whenReady ?? wait(Math.max(total, 1) * STEP_MS);
 
     setCompleted(0);
 
-    ready.then(
-      () => {
-        settled = true;
-      },
-      () => {
-        settled = false;
-      },
-    );
-
     const timer = window.setInterval(() => {
-      if (!active) return;
+      if (!active || errorRef.current) return;
 
-      const limit = settled ? total : Math.max(total - 1, 0);
+      const limit = destinationRef.current ? total : Math.max(total - 1, 0);
       if (completedCount < limit) {
         completedCount += 1;
         setCompleted(completedCount);
-      }
-
-      if (!finished && total > 0 && completedCount >= total) {
-        finished = true;
-        window.clearInterval(timer);
-        finishTimer = window.setTimeout(() => {
-          if (active && nextHref) router.push(nextHref);
-        }, FINISH_PAUSE_MS);
       }
     }, STEP_MS);
 
     return () => {
       active = false;
       window.clearInterval(timer);
-      window.clearTimeout(finishTimer);
     };
-  }, [nextHref, router, steps, whenReady]);
+  }, [steps]);
+
+  useEffect(() => {
+    if (!nextHref || completed < steps.length) return;
+
+    const timer = window.setTimeout(() => {
+      router.push(nextHref);
+    }, FINISH_PAUSE_MS);
+
+    return () => window.clearTimeout(timer);
+  }, [completed, nextHref, router, steps.length]);
 
   return (
     <section className="analysis-loading" aria-busy={completed < steps.length} aria-labelledby="analysis-loading-title">
@@ -116,15 +113,10 @@ export function AnalysisLoading({ title, cardTitle, steps, nextHref, whenReady }
           </ul>
         </section>
         <p className="analysis-live" aria-live="polite">
-          {completed > 0 ? `${steps[completed - 1]} 완료` : "분석을 진행하고 있어요."}
+          {error ?? (completed > 0 ? `${steps[completed - 1]} 완료` : "분석을 진행하고 있어요.")}
         </p>
+        {error ? <p className="analysis-loading-error">{error}</p> : null}
       </div>
     </section>
   );
-}
-
-function wait(ms: number) {
-  return new Promise((resolve) => {
-    window.setTimeout(resolve, ms);
-  });
 }

@@ -585,7 +585,7 @@ body {
 .fund-chart {
   position: relative;
   width: 100%;
-  height: 171px;
+  height: 220px;
   border: 1px solid #eaecf1;
   border-radius: 8px;
   background: #ffffff;
@@ -593,11 +593,11 @@ body {
 .fund-chart-axis,
 .fund-chart-track {
   position: absolute;
-  left: 9.083%;
-  width: 79.417%;
+  left: 112px;
+  width: calc(100% - 220px);
 }
 .fund-chart-axis {
-  top: 6px;
+  top: 8px;
   height: 18px;
 }
 .fund-chart-axis span,
@@ -613,8 +613,8 @@ body {
   transform: translateX(-50%);
 }
 .fund-chart-track {
-  top: 27px;
-  height: 124px;
+  top: 36px;
+  height: 168px;
 }
 .fund-chart-grid {
   width: 1px;
@@ -661,8 +661,9 @@ body {
 }
 .fund-chart-legend {
   position: absolute;
-  top: 100px;
-  left: 91.083%;
+  top: 36px;
+  right: 12px;
+  left: auto;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -683,6 +684,96 @@ body {
   height: 14px;
   border-radius: 4px;
   background: linear-gradient(90deg, #dbedfe, #3892f9);
+}
+
+.analysis-chart {
+  position: relative;
+  width: 100%;
+  height: 210px;
+  border: 1px solid #eaecf1;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.analysis-chart-tall {
+  height: 250px;
+}
+
+.month-grid-x,
+.month-grid-y,
+.month-ylabel,
+.month-xlabel,
+.month-chart-line,
+.month-chart-dot,
+.month-chart-pills,
+.chart-key,
+.chart-key-lower {
+  position: absolute;
+}
+
+.month-grid-x {
+  left: 48px;
+  right: 16px;
+  height: 1px;
+  background: #eaecf1;
+}
+
+.month-grid-y {
+  top: 27px;
+  width: 1px;
+  height: 102px;
+  background: #f2f3f5;
+}
+
+.month-ylabel {
+  left: 8px;
+  color: #656a7a;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+  transform: translateY(-50%);
+}
+
+.month-xlabel {
+  top: 146px;
+  color: #656a7a;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.month-chart-line {
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 171px;
+}
+
+.month-chart-dot {
+  width: 8px;
+  height: 8px;
+  border: 2px solid;
+  border-radius: 50%;
+  background: #ffffff;
+  transform: translate(-50%, -50%);
+}
+
+.month-chart-pills,
+.chart-key,
+.chart-key-lower {
+  left: 48px;
+  right: 16px;
+  bottom: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: #656a7a;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
 }
 
 /*compare 부분*/
@@ -1213,6 +1304,14 @@ body {
 
 .analysis-step-icon img {
   display: block;
+}
+
+.analysis-loading-error {
+  margin: 16px 0 0;
+  color: #d14343;
+  font-size: 14px;
+  line-height: 1.5;
+  text-align: center;
 }
 
 .analysis-live {

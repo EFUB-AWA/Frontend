@@ -40,8 +40,28 @@ const plotHeight = 102;
 
 const stressPresets = ["0%", "10%", "20%", "30%"];
 
+// POST /api/consultations/properties
 // GET /api/consultations/properties/{propertyConsultId}
-const consultingSections = ["주요 위험 요인", "긍정 요인", "권장 계약 조건"];
+
+type ConsultationRisk = {
+  level: string;
+  content: string;
+};
+
+type ConsultationSuggestion = {
+  priority: number;
+  content: string;
+};
+
+type PropertyConsultation = {
+  propertyConsultId: number;
+  propertyAnalysisId: number;
+  summary: string | null;
+  riskFactors: ConsultationRisk[] | null;
+  improvementSuggestions: ConsultationSuggestion[] | null;
+  contractConsiderations: string | null;
+  status: "PENDING" | "COMPLETED" | "FAILED";
+};
 
 type SummaryItem = {
   label: string;
@@ -279,55 +299,187 @@ async function getCashFlows(stressTestId: number, accessToken: string) {
   return body.cashFlows;
 }
 
+function wait(ms: number) {
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, ms);
+  });
+}
+
+async function readApiError(response: Response, fallback: string) {
+  const failed = (await response.json().catch(() => null)) as { message?: string } | null;
+  if (response.status === 401) return "로그인이 필요합니다.";
+  return failed?.message || fallback;
+}
+
+async function requestPropertyConsultation(propertyAnalysisId: number, accessToken: string) {
+  const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
+  const response = await fetch(`${baseUrl}/api/consultations/properties`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify({ propertyAnalysisId }),
+  });
+
+  if (response.status !== 200 && response.status !== 201) {
+    throw new Error(await readApiError(response, "AI 컨설팅을 불러오지 못했습니다."));
+  }
+
+  return (await response.json()) as PropertyConsultation;
+}
+
+async function getPropertyConsultation(propertyConsultId: number, accessToken: string) {
+  const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
+  const response = await fetch(`${baseUrl}/api/consultations/properties/${propertyConsultId}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+
+  if (!response.ok) {
+    throw new Error(await readApiError(response, "AI 컨설팅을 불러오지 못했습니다."));
+  }
+
+  return (await response.json()) as PropertyConsultation;
+}
+
+async function loadPropertyConsultation(propertyAnalysisId: number, accessToken: string) {
+  const created = await requestPropertyConsultation(propertyAnalysisId, accessToken);
+  if (created.status !== "PENDING") return created;
+
+  const deadline = Date.now() + 90_000;
+  while (Date.now() < deadline) {
+    await wait(1000);
+    const detail = await getPropertyConsultation(created.propertyConsultId, accessToken);
+    if (detail.status !== "PENDING") return detail;
+  }
+
+  throw new Error("AI 컨설팅 작성 시간이 초과되었습니다.");
+}
+
+function riskLevelLabel(level: string) {
+  if (level === "HIGH") return "높음";
+  if (level === "MEDIUM") return "보통";
+  if (level === "LOW") return "낮음";
+  return level;
+}
+
 function plotY(value: number) {
   return plotTop + plotHeight * (1 - value / 100);
 }
 
+function hasPoint(values: (number | null)[]) {
+  return values.some((value) => value !== null);
+}
+
+function profitByCalendarMonth(points: PropertyAnalysis["monthlyProfitForecast"] | null | undefined) {
+  const values = Array.from({ length: 12 }, () => null as number | null);
+  (points ?? []).forEach((point) => {
+    const month = Number(point.month.slice(5, 7));
+    if (month >= 1 && month <= 12) values[month - 1] = point.operatingProfitWon;
+  });
+  return values;
+}
+
+function profitFromCashFlows(flows: CashFlow[]) {
+  const values = Array.from({ length: 12 }, () => null as number | null);
+  flows.forEach((row) => {
+    if (row.monthIndex >= 1 && row.monthIndex <= 12) {
+      values[row.monthIndex - 1] = row.sales - row.variableCost - row.fixedCost;
+    }
+  });
+  return values;
+}
+
+function quarterLabel(code: string) {
+  if (code.length < 5) return code;
+  return `${code.slice(2, 4)}.${code.slice(4)}분기`;
+}
+
+function fundAmount(text: string) {
+  const value = Number(text.replace(/[^\d.-]/g, ""));
+  return Number.isFinite(value) ? value : 0;
+}
+
+function niceStep(maxAmount: number) {
+  const raw = Math.max(maxAmount, 1) / 5;
+  const magnitude = 10 ** Math.floor(Math.log10(raw));
+  const residual = raw / magnitude;
+  const nice = residual <= 1 ? 1 : residual <= 2 ? 2 : residual <= 5 ? 5 : 10;
+  return nice * magnitude;
+}
+
+function formatMan(value: number) {
+  if (value === 0) return "0";
+  return `${value.toLocaleString("ko-KR")}만`;
+}
+
 function FundChart({ rows, legend }: { rows: FundRow[]; legend: string }) {
+  const amounts = rows.map((row) => fundAmount(row.amount));
+  const max = Math.max(...amounts, 0);
+  const step = niceStep(max);
+  const top = step * 5;
+  const ticks = [0, 1, 2, 3, 4, 5].map((index) => step * index);
+
   return (
-    <div className="analysis-chart">
-      <div className="fund-axis">
-        {fundScale.map((tick) => (
-          <span key={tick} className="fund-tick" style={{ left: `${tick}%` }}>
-            {tick}
+    <div className="fund-chart">
+      <div className="fund-chart-axis">
+        {ticks.map((tick) => (
+          <span key={tick} style={{ left: `${(tick / top) * 100}%` }}>
+            {formatMan(tick)}
           </span>
         ))}
       </div>
-      <div className="fund-plot">
-        {fundScale.map((tick) => (
-          <span key={tick} className="fund-grid" style={{ left: `${tick}%` }} />
+      <div className="fund-chart-track">
+        {ticks.map((tick) => (
+          <span key={tick} className="fund-chart-grid" style={{ left: `${(tick / top) * 100}%` }} />
         ))}
-        <div className="fund-rows">
-          {rows.map((row) => (
-            <div key={row.label} className="fund-row">
-              <span className="fund-label">{row.label}</span>
-              {/* 막대 길이 그려야함. 눈금은 0~100, 원 금액을 나눌 기준 세워야함*/}
-              <span className="fund-bar" />
-              <span className="fund-value" style={{ left: 0 }}>
-                {row.amount}
-              </span>
-            </div>
-          ))}
+        <div className="fund-chart-rows">
+          {rows.map((row, index) => {
+            const width = (amounts[index] / top) * 100;
+            return (
+              <div key={row.label} className="fund-chart-barline">
+                <span className="fund-chart-label">{row.label}</span>
+                <span className="fund-chart-bar" style={{ width: `${width}%` }} />
+                <span className="fund-chart-value" style={{ left: `calc(${width}% + 6px)` }}>
+                  {row.amount}
+                </span>
+              </div>
+            );
+          })}
         </div>
       </div>
-      <div className="chart-key">
-        <span className="fund-swatch" />
-        {legend}
-      </div>
+      {legend ? (
+        <div className="fund-chart-legend">
+          <span className="fund-chart-swatch" />
+          {legend}
+        </div>
+      ) : null}
     </div>
   );
 }
 
-function MonthChart({ series, tall = false }: { series: MonthSeries[]; tall?: boolean }) {
+function MonthChart({
+  series,
+  tall = false,
+  labels = months,
+}: {
+  series: MonthSeries[];
+  tall?: boolean;
+  labels?: string[];
+}) {
   const chartClass = tall ? "analysis-chart analysis-chart-tall" : "analysis-chart";
   const keyed = series[0];
+  const axisX =
+    labels.length === monthX.length
+      ? monthX
+      : labels.map((_, index) => Math.round(((index + 1) / (labels.length + 1)) * chartWidth));
 
   return (
     <div className={chartClass}>
       {monthTicks.map((tick) => (
         <span key={tick.label} className="month-grid-x" style={{ top: tick.y }} />
       ))}
-      {monthX.map((x) => (
+      {axisX.map((x) => (
         <span key={x} className="month-grid-y" style={{ left: `${(x / chartWidth) * 100}%` }} />
       ))}
       {monthTicks.map((tick) => (
@@ -335,9 +487,9 @@ function MonthChart({ series, tall = false }: { series: MonthSeries[]; tall?: bo
           {tick.label}
         </span>
       ))}
-      {months.map((month, index) => (
-        <span key={month} className="month-xlabel" style={{ left: `${(monthX[index] / chartWidth) * 100}%` }}>
-          {month}
+      {labels.map((label, index) => (
+        <span key={label} className="month-xlabel" style={{ left: `${(axisX[index] / chartWidth) * 100}%` }}>
+          {label}
         </span>
       ))}
       <svg className="month-chart-line" viewBox={`0 0 ${chartWidth} 171`} preserveAspectRatio="none" aria-hidden="true">
@@ -345,7 +497,7 @@ function MonthChart({ series, tall = false }: { series: MonthSeries[]; tall?: bo
           <polyline
             key={item.label}
             points={item.values
-              .map((value, index) => (value === null ? null : `${monthX[index]},${plotY(value)}`))
+              .map((value, index) => (value === null ? null : `${axisX[index]},${plotY(value)}`))
               .filter((point) => point !== null)
               .join(" ")} fill="none"
             stroke={item.color}
@@ -358,10 +510,10 @@ function MonthChart({ series, tall = false }: { series: MonthSeries[]; tall?: bo
         item.values.map((value, index) =>
           value === null ? null : (
             <span
-              key={`${item.label}-${months[index]}`}
+              key={`${item.label}-${labels[index]}`}
               className="month-chart-dot"
               style={{
-                left: `${(monthX[index] / chartWidth) * 100}%`,
+                left: `${(axisX[index] / chartWidth) * 100}%`,
                 top: plotY(value),
                 borderColor: item.color,
               }}
@@ -428,6 +580,9 @@ export function AnalysisResultScreen() {
   const [scenarios, setScenarios] = useState<StressScenario[]>([]);
   const [stressDetail, setStressDetail] = useState<StressDetail | null>(null);
   const [cashFlows, setCashFlows] = useState<CashFlow[]>([]);
+  const [consultation, setConsultation] = useState<PropertyConsultation | null>(null);
+  const [consultationError, setConsultationError] = useState<string | null>(null);
+  const [consultationLoading, setConsultationLoading] = useState(false);
 
   useEffect(() => {
     if (!saved) return;
@@ -436,35 +591,66 @@ export function AnalysisResultScreen() {
     return () => window.clearTimeout(timer);
   }, [saved]);
 
-useEffect(() => {
-  const accessToken = window.localStorage.getItem("accessToken");
-  if (!accessToken || !Number.isInteger(propertyAnalysisId)) return;
+  useEffect(() => {
+    const accessToken = window.localStorage.getItem("accessToken");
+    if (!accessToken || !Number.isInteger(propertyAnalysisId)) return;
 
-  let ignore = false;
-  const rate = Number(preset.replace("%", ""));
+    let ignore = false;
+    const rate = Number(preset.replace("%", ""));
 
-  getPropertyAnalysis(propertyAnalysisId, accessToken).then((result) => {
-    if (!ignore && result) setAnalysis(result);
-  });
+    getPropertyAnalysis(propertyAnalysisId, accessToken).then((result) => {
+      if (!ignore && result) setAnalysis(result);
+    });
 
-  getStressScenarios(propertyAnalysisId, accessToken).then(async (result) => {
-    if (ignore) return;
-    setScenarios(result);
+    getStressScenarios(propertyAnalysisId, accessToken).then(async (result) => {
+      if (ignore) return;
+      setScenarios(result);
 
-    const scenario = result.find((item) => item.salesDeclineRate === rate);
-    if (!scenario) return;
+      const scenario = result.find((item) => item.salesDeclineRate === rate);
+      if (!scenario) return;
 
-    const detail = await getStressDetail(propertyAnalysisId, scenario.stressTestId, accessToken);
-    if (!ignore) setStressDetail(detail);
+      const detail = await getStressDetail(propertyAnalysisId, scenario.stressTestId, accessToken);
+      if (!ignore) setStressDetail(detail);
 
-    const flows = await getCashFlows(scenario.stressTestId, accessToken);
-    if (!ignore) setCashFlows(flows);
-  });
+      const flows = await getCashFlows(scenario.stressTestId, accessToken);
+      if (!ignore) setCashFlows(flows);
+    });
 
-  return () => {
-    ignore = true;
-  };
-}, [preset, propertyAnalysisId]);
+    return () => {
+      ignore = true;
+    };
+  }, [preset, propertyAnalysisId]);
+
+  useEffect(() => {
+    if (tab !== "consulting") return;
+    if (consultation?.propertyAnalysisId === propertyAnalysisId && consultation.status !== "PENDING") return;
+
+    const accessToken = window.localStorage.getItem("accessToken");
+    if (!accessToken || !Number.isInteger(propertyAnalysisId)) {
+      setConsultationError("로그인이 필요합니다.");
+      return;
+    }
+
+    let ignore = false;
+    setConsultationLoading(true);
+    setConsultationError(null);
+    loadPropertyConsultation(propertyAnalysisId, accessToken).then(
+      (result) => {
+        if (!ignore) setConsultation(result);
+      },
+      (reason: unknown) => {
+        if (!ignore) {
+          setConsultationError(reason instanceof Error ? reason.message : "AI 컨설팅을 불러오지 못했습니다.");
+        }
+      },
+    ).finally(() => {
+      if (!ignore) setConsultationLoading(false);
+    });
+
+    return () => {
+      ignore = true;
+    };
+  }, [tab, propertyAnalysisId, consultation]);
 
   const summary = analysis?.summary;
   const breakEven = summary ? manWon(summary.breakEvenSales) : "";
@@ -481,9 +667,8 @@ useEffect(() => {
       tone: "brand",
     },
     {
-      // 생존 가능 기간은 추가 보완 예정.
       label: "생존 가능 기간",
-      value: "",
+      value: stressDetail ? survivalLabel(stressDetail) : "",
       tone: "brand",
     },
     {
@@ -498,6 +683,17 @@ useEffect(() => {
   function markSaved() {
     setSaved(true);
   }
+
+  const profitValues = hasPoint(profitByCalendarMonth(analysis?.monthlyProfitForecast))
+    ? profitByCalendarMonth(analysis?.monthlyProfitForecast)
+    : profitFromCashFlows(cashFlows);
+  const commercialPoints = analysis?.commercialTrend?.points ?? [];
+  const scaledProfit = scaleToAxis([profitValues])[0];
+  const scaledSales = scaleToAxis([commercialPoints.map((point) => point.reportedSalesAmountWon)])[0];
+  const [scaledOpening, scaledClosure] = scaleToAxis([
+    commercialPoints.map((point) => point.openingRatePercent),
+    commercialPoints.map((point) => point.closureRatePercent),
+  ]);
 
   return (
     <div className="analysis-result">
@@ -530,22 +726,53 @@ useEffect(() => {
           </section>
           <section className="analysis-block">
             <h2 className="analysis-block-title">예상 월 수익</h2>
-            {/*
-              그래프는 연결 아직 안했음
-              monthlyProfitForecast는 month(YYYY-MM), operatingProfitWon(원).
-              매물별 월별 예상 수익은 추가 보완 예정
-              화면 축은 1월~12월이라 배열을 그대로 올리지 않고 없으면 [].
-            */}
+            {hasPoint(profitValues) ? (
+              <MonthChart
+                series={[
+                  {
+                    label: "예상 월 수익",
+                    color: "#186ded",
+                    marker: "/icon.svg/chart-marker-blue.svg",
+                    values: scaledProfit,
+                  },
+                ]}
+              />
+            ) : null}
           </section>
           <section className="analysis-block">
             <h2 className="analysis-block-title">상권 분석</h2>
-            {/*
-              그래프
-              commercialTrend.points는 분기. quarterCode 20262는 2026년 2분기.
-              reportedSalesAmountWon은 원, openingRatePercent와 closureRatePercent는 퍼센트.
-              기록이 없으면 commercialTrend는 null이고, 지표가 없으면 그 값만 null.
-              화면은 월 12칸.
-            */}
+            {commercialPoints.length > 0 ? (
+              <>
+                <MonthChart
+                  labels={commercialPoints.map((point) => quarterLabel(point.quarterCode))}
+                  series={[
+                    {
+                      label: "분기 매출",
+                      color: "#186ded",
+                      marker: "/icon.svg/chart-marker-blue.svg",
+                      values: scaledSales,
+                    },
+                  ]}
+                />
+                <MonthChart
+                  labels={commercialPoints.map((point) => quarterLabel(point.quarterCode))}
+                  series={[
+                    {
+                      label: "개업률",
+                      color: "#00bf63",
+                      marker: "/icon.svg/chart-marker-green.svg",
+                      values: scaledOpening,
+                    },
+                    {
+                      label: "폐업률",
+                      color: "#f59e0b",
+                      marker: "/icon.svg/chart-marker-amber.svg",
+                      values: scaledClosure,
+                    },
+                  ]}
+                />
+              </>
+            ) : null}
           </section>
           <section className="analysis-block">
             <h2 className="analysis-block-title">손익분기점</h2>
@@ -634,17 +861,46 @@ useEffect(() => {
       ) : null}
       {tab === "consulting" ? (
         <>
-          {/* 후보 매물 AI 컨설팅 응답 필드*/}
           <section className="analysis-block">
             <h2 className="analysis-block-title">종합 의견</h2>
-            <AnalysisPanel variant="fill">{null}</AnalysisPanel>
+            <AnalysisPanel variant="fill">
+              <span className="analysis-panel-note">
+                {consultationLoading
+                  ? "AI 컨설팅을 작성하고 있어요."
+                  : consultationError
+                    ? consultationError
+                    : consultation?.status === "FAILED"
+                      ? "AI 컨설팅을 만들지 못했습니다."
+                      : consultation?.summary || ""}
+              </span>
+            </AnalysisPanel>
           </section>
-          {consultingSections.map((title) => (
-            <section key={title} className="analysis-block">
-              <h2 className="analysis-block-title">{title}</h2>
-              <AnalysisPanel layout="list">{null}</AnalysisPanel>
-            </section>
-          ))}
+          <section className="analysis-block">
+            <h2 className="analysis-block-title">주요 위험 요인</h2>
+            <AnalysisPanel layout="list">
+              {(consultation?.riskFactors ?? []).map((item) => (
+                <span key={`${item.level}-${item.content}`} className="analysis-panel-note">
+                  {`${riskLevelLabel(item.level)} · ${item.content}`}
+                </span>
+              ))}
+            </AnalysisPanel>
+          </section>
+          <section className="analysis-block">
+            <h2 className="analysis-block-title">개선 제안</h2>
+            <AnalysisPanel layout="list">
+              {(consultation?.improvementSuggestions ?? []).map((item) => (
+                <span key={`${item.priority}-${item.content}`} className="analysis-panel-note">
+                  {item.content}
+                </span>
+              ))}
+            </AnalysisPanel>
+          </section>
+          <section className="analysis-block">
+            <h2 className="analysis-block-title">권장 계약 조건</h2>
+            <AnalysisPanel>
+              <span className="analysis-panel-note">{consultation?.contractConsiderations || ""}</span>
+            </AnalysisPanel>
+          </section>
           <ResultActions saved={saved} near={false} onSave={markSaved} onLeave={() => setLeaveOpen(true)} />
         </>
       ) : null}

@@ -432,9 +432,52 @@ async function registerProperty() {
   if (!body) return;
 
   const result = await createProperty(body, accessToken);
-  if (!result.ok) return;
+  if (!result.ok) {
+    alert(result.failed.message || "매물을 등록하지 못했습니다.");
+    return;
+  }
 
-  router.push("/analysis/loading");
+  const started = await startAnalysis(
+    startupCondition.startupConditionId,
+    result.created.propertyId,
+    draft.name,
+    accessToken,
+  );
+  if (!started.ok) {
+    alert(started.message);
+    return;
+  }
+
+  router.push(`/analysis/loading?run=${started.analysisRunId}`);
+}
+
+async function startAnalysis(
+  startupConditionId: number,
+  propertyId: number,
+  title: string,
+  accessToken: string,
+) {
+  const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
+  const response = await fetch(`${baseUrl}/api/analyses`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify({
+      startupConditionId,
+      candidatePropertyIds: [propertyId],
+      title: title.trim() || "매물 분석",
+    }),
+  });
+
+  if (response.status !== 202) {
+    const failed = (await response.json().catch(() => null)) as { message?: string } | null;
+    return { ok: false as const, message: failed?.message || "분석을 시작하지 못했습니다." };
+  }
+
+  const created = (await response.json()) as { analysisRunId: number };
+  return { ok: true as const, analysisRunId: created.analysisRunId };
 }
 
 type KakaoLoginResponse = {
