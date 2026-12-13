@@ -11,11 +11,7 @@ import { Button } from "@/components/ui/button";
 
 const opinion = "현재 자금 기준 계약은 가능하지만 초기 투자금 비중이 높은 편이에요.";
 
-const sections = [
-  { title: "주요 위험 요인", items: ["인사이트", "인사이트", "인사이트"] },
-  { title: "긍정 요인", items: ["인사이트", "인사이트", "인사이트"] },
-  { title: "권장 계약 조건", items: ["인사이트", "인사이트", "인사이트"] },
-];
+
 
 function comparisonConsultIdFrom(params: { get: (name: string) => string | null }) {
   const raw = params.get("comparisonConsultId");
@@ -28,11 +24,19 @@ function CompareReportScreen() {
   const router = useRouter();
   const params = useSearchParams();
   const names = readCompareNames(params);
-  const recommended = recommendedName(names);
   const comparisonConsultId = comparisonConsultIdFrom(params);
   const [consult, setConsult] = useState<ComparisonConsult | null>(null);
   const [savedOpen, setSavedOpen] = useState(false);
   const query = params.toString();
+  const recommended =
+    consult?.properties.find((property) => property.propertyAnalysisId === consult.recommendedPropertyAnalysisId)?.name ??
+    recommendedName(names);
+  const sections = [
+    { title: "주요 위험 요인", items: consult?.riskFactors ?? [] },
+    { title: "긍정 요인", items: consult?.positiveFactors ?? [] },
+    { title: "권장 계약 조건", items: consult?.recommendedContractConditions ?? [] },
+  ];
+
 
   useEffect(() => {
     const accessToken = window.localStorage.getItem("accessToken");

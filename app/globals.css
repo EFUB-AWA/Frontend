@@ -1345,6 +1345,14 @@ body {
   margin-top: 73px;
 }
 
+.analysis-save-slot {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 16px);
+  z-index: 2;
+  transform: translateX(-50%);
+}
+
 .insight-row {
   display: flex;
   align-items: center;

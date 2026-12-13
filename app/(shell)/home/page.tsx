@@ -424,7 +424,7 @@ export default function HomeDashboardPage() {
           <button
             type="button"
             onClick={() =>
-              router.push(activeTab === 'conditions' ? '/onboarding' : '/properties/new')
+              router.push(activeTab === 'conditions' ? '/onboarding' : '/listings/new')
             }
             className="self-start sm:self-auto px-4 py-2.5 bg-[#18181B] hover:bg-black text-white text-xs sm:text-sm font-medium rounded-xl flex items-center gap-1.5 transition-colors cursor-pointer"
           >

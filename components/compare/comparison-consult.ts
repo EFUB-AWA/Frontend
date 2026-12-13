@@ -1,18 +1,28 @@
+export type ComparisonFinancialResult = {
+  expectedMonthlySales: number | null;
+  monthlyFixedCost: number | null;
+  monthlyOperatingProfit: number | null;
+  breakEvenSales: number | null;
+  initialRequiredCash: number | null;
+  safetyGrade: string | null;
+};
+
 export type ComparisonProperty = {
-  propertyId: number;
+  propertyAnalysisId: number;
+  candidatePropertyId: number;
   name: string;
+  financialResult: ComparisonFinancialResult | null;
 };
 
 export type ComparisonConsult = {
   comparisonConsultId: number;
-  analysisRunId: number;
+  recommendedPropertyAnalysisId: number | null;
   properties: ComparisonProperty[];
-  summary: string;
-  description: string;
-  prosAndCons: string;
-  status: string;
-  completedAt: string;
-  savedAt: string;
+  summary: string | null;
+  description: string | null;
+  riskFactors: string[] | null;
+  positiveFactors: string[] | null;
+  recommendedContractConditions: string[] | null;
 };
 
 export type ComparisonConsultList = {

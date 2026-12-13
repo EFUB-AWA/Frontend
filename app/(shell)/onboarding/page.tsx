@@ -115,6 +115,7 @@ async function apiRequest<T>(
 
 export default function OnboardingPage() {
   const router = useRouter();
+  const [isEdit, setIsEdit] = useState(false);
   const [currentStep, setCurrentStep] = useState<Step>('basic');
   const [openDropdown, setOpenDropdown] = useState<DropdownField>(null);
   const dropdownContainerRef = useRef<HTMLDivElement>(null);
@@ -176,6 +177,63 @@ export default function OnboardingPage() {
       isMounted = false;
     };
   }, []);
+
+  useEffect(() => {
+  const params = new URLSearchParams(window.location.search);
+  setIsEdit(params.has('edit'));
+}, []);
+
+useEffect(() => {
+  if (!isEdit || isLoadingOptions) return;
+
+  let isMounted = true;
+
+  async function loadMyCondition() {
+    try {
+      const mine = await apiRequest<{
+        title: string;
+        industryId: number;
+        preferredRegionCode: string;
+        totalCapital: number;
+        availableCapital: number;
+        loanAmount: number;
+        monthlyLaborCost: number;
+        costOfSalesRate: number;
+        monthlyOtherOperatingCost: number;
+      }>('/api/startup-conditions/me', { auth: true });
+
+      if (!isMounted) return;
+
+      const industry = industries.find((item) => item.industryId === mine.industryId);
+      const region = regions.find((item) => item.code === mine.preferredRegionCode);
+
+      setForm((prev) => ({
+        ...prev,
+        title: mine.title ?? '',
+        businessType: industry?.category ?? '',
+        subBusinessId: mine.industryId,
+        subBusinessType: industry?.name ?? '',
+        regionCode: mine.preferredRegionCode,
+        region: region?.name ?? '',
+        currentCapital: String(mine.totalCapital ?? 0),
+        availableCapital: String(mine.availableCapital ?? 0),
+        expectedLoan: String(mine.loanAmount ?? 0),
+        expenseMode: 'manual',
+        monthlyLabor: String(mine.monthlyLaborCost ?? 0),
+        costRate: String(mine.costOfSalesRate ?? 0),
+        monthlyFixed: String(mine.monthlyOtherOperatingCost ?? 0),
+      }));
+    } catch (error) {
+      if (!isMounted) return;
+      setErrorMsg(error instanceof Error ? error.message : '창업 조건을 불러오지 못했습니다.');
+    }
+  }
+
+  loadMyCondition();
+  return () => {
+    isMounted = false;
+  };
+}, [isEdit, isLoadingOptions, industries, regions]);
 
   // 드롭다운 바깥 클릭 시 자동 닫기
   useEffect(() => {
@@ -337,9 +395,10 @@ export default function OnboardingPage() {
       const created = await apiRequest<{
         startupConditionId: number;
         title: string;
-        createdAt: string;
-      }>('/api/startup-conditions', {
-        method: 'POST',
+        createdAt?: string;
+        updatedAt?: string;
+      }>(isEdit ? '/api/startup-conditions/me' : '/api/startup-conditions', {
+        method: isEdit ? 'PUT' : 'POST',
         auth: true,
         body: JSON.stringify(payload),
       });
@@ -369,9 +428,9 @@ export default function OnboardingPage() {
   // 각 탭 완료 여부
   const isBasicCompleted = Boolean(
     form.title.trim() &&
-      form.businessType &&
-      form.subBusinessId &&
-      form.regionCode
+    form.businessType &&
+    form.subBusinessId &&
+    form.regionCode
   );
   const isFundCompleted = Boolean(form.availableCapital);
 
@@ -396,11 +455,10 @@ export default function OnboardingPage() {
         <button
           type="button"
           onClick={() => setCurrentStep('basic')}
-          className={`px-6 py-3 rounded-full font-medium transition-all flex items-center gap-1.5 cursor-pointer ${
-            currentStep === 'basic' || isBasicCompleted
-              ? 'bg-[#3b82f6] text-white shadow-sm'
-              : 'bg-gray-100 text-gray-400 hover:bg-gray-200'
-          }`}
+          className={`px-6 py-3 rounded-full font-medium transition-all flex items-center gap-1.5 cursor-pointer ${currentStep === 'basic' || isBasicCompleted
+            ? 'bg-[#3b82f6] text-white shadow-sm'
+            : 'bg-gray-100 text-gray-400 hover:bg-gray-200'
+            }`}
         >
           기본 정보 {isBasicCompleted && currentStep !== 'basic' && '✓'}
         </button>
@@ -408,11 +466,10 @@ export default function OnboardingPage() {
         <button
           type="button"
           onClick={() => setCurrentStep('fund')}
-          className={`px-6 py-3 rounded-full font-medium transition-all flex items-center gap-1.5 cursor-pointer ${
-            currentStep === 'fund' || isFundCompleted
-              ? 'bg-[#3b82f6] text-white shadow-sm'
-              : 'bg-gray-100 text-gray-400 hover:bg-gray-200'
-          }`}
+          className={`px-6 py-3 rounded-full font-medium transition-all flex items-center gap-1.5 cursor-pointer ${currentStep === 'fund' || isFundCompleted
+            ? 'bg-[#3b82f6] text-white shadow-sm'
+            : 'bg-gray-100 text-gray-400 hover:bg-gray-200'
+            }`}
         >
           자금 {isFundCompleted && currentStep !== 'fund' && '✓'}
         </button>
@@ -420,11 +477,10 @@ export default function OnboardingPage() {
         <button
           type="button"
           onClick={() => setCurrentStep('expense')}
-          className={`px-6 py-3 rounded-full font-medium transition-all flex items-center gap-1.5 cursor-pointer ${
-            currentStep === 'expense'
-              ? 'bg-[#3b82f6] text-white shadow-sm'
-              : 'bg-gray-100 text-gray-400 hover:bg-gray-200'
-          }`}
+          className={`px-6 py-3 rounded-full font-medium transition-all flex items-center gap-1.5 cursor-pointer ${currentStep === 'expense'
+            ? 'bg-[#3b82f6] text-white shadow-sm'
+            : 'bg-gray-100 text-gray-400 hover:bg-gray-200'
+            }`}
         >
           운영비
         </button>
@@ -465,11 +521,10 @@ export default function OnboardingPage() {
                     prev === 'businessType' ? null : 'businessType'
                   )
                 }
-                className={`w-full px-4 py-3.5 text-left text-sm rounded-xl border bg-white transition-colors flex items-center justify-between cursor-pointer disabled:opacity-60 ${
-                  openDropdown === 'businessType'
-                    ? 'border-gray-400'
-                    : 'border-gray-200 hover:border-gray-300'
-                }`}
+                className={`w-full px-4 py-3.5 text-left text-sm rounded-xl border bg-white transition-colors flex items-center justify-between cursor-pointer disabled:opacity-60 ${openDropdown === 'businessType'
+                  ? 'border-gray-400'
+                  : 'border-gray-200 hover:border-gray-300'
+                  }`}
               >
                 <span
                   className={
@@ -483,9 +538,8 @@ export default function OnboardingPage() {
                     : form.businessType || '업종을 선택해 주세요.'}
                 </span>
                 <svg
-                  className={`w-4 h-4 text-gray-400 transition-transform ${
-                    openDropdown === 'businessType' ? 'rotate-180' : ''
-                  }`}
+                  className={`w-4 h-4 text-gray-400 transition-transform ${openDropdown === 'businessType' ? 'rotate-180' : ''
+                    }`}
                   fill="none"
                   stroke="currentColor"
                   strokeWidth="2"
@@ -508,11 +562,10 @@ export default function OnboardingPage() {
                         <button
                           type="button"
                           onClick={() => handleSelectBusinessType(category)}
-                          className={`w-full px-4 py-3.5 text-left text-sm transition-colors cursor-pointer ${
-                            isSelected
-                              ? 'bg-gray-100 font-semibold text-gray-900'
-                              : 'text-gray-800 hover:bg-gray-50'
-                          }`}
+                          className={`w-full px-4 py-3.5 text-left text-sm transition-colors cursor-pointer ${isSelected
+                            ? 'bg-gray-100 font-semibold text-gray-900'
+                            : 'text-gray-800 hover:bg-gray-50'
+                            }`}
                         >
                           {category}
                         </button>
@@ -540,11 +593,10 @@ export default function OnboardingPage() {
                     prev === 'subBusinessType' ? null : 'subBusinessType'
                   );
                 }}
-                className={`w-full px-4 py-3.5 text-left text-sm rounded-xl border bg-white transition-colors flex items-center justify-between cursor-pointer disabled:opacity-60 ${
-                  openDropdown === 'subBusinessType'
-                    ? 'border-gray-400'
-                    : 'border-gray-200 hover:border-gray-300'
-                }`}
+                className={`w-full px-4 py-3.5 text-left text-sm rounded-xl border bg-white transition-colors flex items-center justify-between cursor-pointer disabled:opacity-60 ${openDropdown === 'subBusinessType'
+                  ? 'border-gray-400'
+                  : 'border-gray-200 hover:border-gray-300'
+                  }`}
               >
                 <span
                   className={
@@ -556,9 +608,8 @@ export default function OnboardingPage() {
                   {form.subBusinessType || '세부 업종을 선택해 주세요.'}
                 </span>
                 <svg
-                  className={`w-4 h-4 text-gray-400 transition-transform ${
-                    openDropdown === 'subBusinessType' ? 'rotate-180' : ''
-                  }`}
+                  className={`w-4 h-4 text-gray-400 transition-transform ${openDropdown === 'subBusinessType' ? 'rotate-180' : ''
+                    }`}
                   fill="none"
                   stroke="currentColor"
                   strokeWidth="2"
@@ -581,11 +632,10 @@ export default function OnboardingPage() {
                         <button
                           type="button"
                           onClick={() => handleSelectSubIndustry(sub)}
-                          className={`w-full px-4 py-3.5 text-left text-sm transition-colors cursor-pointer ${
-                            isSelected
-                              ? 'bg-gray-100 font-semibold text-gray-900'
-                              : 'text-gray-800 hover:bg-gray-50'
-                          }`}
+                          className={`w-full px-4 py-3.5 text-left text-sm transition-colors cursor-pointer ${isSelected
+                            ? 'bg-gray-100 font-semibold text-gray-900'
+                            : 'text-gray-800 hover:bg-gray-50'
+                            }`}
                         >
                           {sub.name}
                         </button>
@@ -609,11 +659,10 @@ export default function OnboardingPage() {
                     prev === 'region' ? null : 'region'
                   )
                 }
-                className={`w-full px-4 py-3.5 text-left text-sm rounded-xl border bg-white transition-colors flex items-center justify-between cursor-pointer disabled:opacity-60 ${
-                  openDropdown === 'region'
-                    ? 'border-gray-400'
-                    : 'border-gray-200 hover:border-gray-300'
-                }`}
+                className={`w-full px-4 py-3.5 text-left text-sm rounded-xl border bg-white transition-colors flex items-center justify-between cursor-pointer disabled:opacity-60 ${openDropdown === 'region'
+                  ? 'border-gray-400'
+                  : 'border-gray-200 hover:border-gray-300'
+                  }`}
               >
                 <span
                   className={
@@ -625,9 +674,8 @@ export default function OnboardingPage() {
                     : form.region || '창업 희망 지역을 선택해 주세요.'}
                 </span>
                 <svg
-                  className={`w-4 h-4 text-gray-400 transition-transform ${
-                    openDropdown === 'region' ? 'rotate-180' : ''
-                  }`}
+                  className={`w-4 h-4 text-gray-400 transition-transform ${openDropdown === 'region' ? 'rotate-180' : ''
+                    }`}
                   fill="none"
                   stroke="currentColor"
                   strokeWidth="2"
@@ -650,11 +698,10 @@ export default function OnboardingPage() {
                         <button
                           type="button"
                           onClick={() => handleSelectRegion(regionItem)}
-                          className={`w-full px-4 py-3.5 text-left text-sm transition-colors cursor-pointer ${
-                            isSelected
-                              ? 'bg-gray-100 font-semibold text-gray-900'
-                              : 'text-gray-800 hover:bg-gray-50'
-                          }`}
+                          className={`w-full px-4 py-3.5 text-left text-sm transition-colors cursor-pointer ${isSelected
+                            ? 'bg-gray-100 font-semibold text-gray-900'
+                            : 'text-gray-800 hover:bg-gray-50'
+                            }`}
                         >
                           {regionItem.name}
                         </button>
@@ -748,11 +795,10 @@ export default function OnboardingPage() {
               <button
                 type="button"
                 disabled={isLoadingBenchmark}
-                className={`flex-1 py-3 rounded-lg text-sm font-medium transition-all cursor-pointer disabled:opacity-60 ${
-                  form.expenseMode === 'auto'
-                    ? 'bg-white text-blue-600 shadow-sm border border-blue-200'
-                    : 'text-gray-500 hover:text-gray-800 border border-transparent'
-                }`}
+                className={`flex-1 py-3 rounded-lg text-sm font-medium transition-all cursor-pointer disabled:opacity-60 ${form.expenseMode === 'auto'
+                  ? 'bg-white text-blue-600 shadow-sm border border-blue-200'
+                  : 'text-gray-500 hover:text-gray-800 border border-transparent'
+                  }`}
                 onClick={() => handleSelectExpenseMode('auto')}
               >
                 {isLoadingBenchmark
@@ -761,11 +807,10 @@ export default function OnboardingPage() {
               </button>
               <button
                 type="button"
-                className={`flex-1 py-3 rounded-lg text-sm font-medium transition-all cursor-pointer ${
-                  form.expenseMode === 'manual'
-                    ? 'bg-white text-blue-600 shadow-sm border border-blue-200'
-                    : 'text-gray-500 hover:text-gray-800 border border-transparent'
-                }`}
+                className={`flex-1 py-3 rounded-lg text-sm font-medium transition-all cursor-pointer ${form.expenseMode === 'manual'
+                  ? 'bg-white text-blue-600 shadow-sm border border-blue-200'
+                  : 'text-gray-500 hover:text-gray-800 border border-transparent'
+                  }`}
                 onClick={() => handleSelectExpenseMode('manual')}
               >
                 직접 입력하기

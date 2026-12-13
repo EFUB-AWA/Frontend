@@ -11,6 +11,23 @@ import { Button } from "@/components/ui/button";
 
 const rows = ["안정성", "예상 매출", "초기 비용", "월 고정비", "예상순이익", "BEP", "생존기간"];
 
+function manWon(won: number | null | undefined) {
+  if (won == null) return "";
+  return `${(won / 10000).toLocaleString("ko-KR")}만 원`;
+}
+
+function tableValue(row: string, property: ComparisonConsult["properties"][number] | undefined) {
+  const money = property?.financialResult;
+  if (!money) return "";
+  if (row === "안정성") return money.safetyGrade ?? "";
+  if (row === "예상 매출") return manWon(money.expectedMonthlySales);
+  if (row === "초기 비용") return manWon(money.initialRequiredCash);
+  if (row === "월 고정비") return manWon(money.monthlyFixedCost);
+  if (row === "예상순이익") return manWon(money.monthlyOperatingProfit);
+  if (row === "BEP") return manWon(money.breakEvenSales);
+  return "";
+}
+
 function comparisonConsultIdFrom(params: { get: (name: string) => string | null }) {
   const raw = params.get("comparisonConsultId");
   if (raw === null) return null;
@@ -22,9 +39,11 @@ function CompareResultScreen() {
   const router = useRouter();
   const params = useSearchParams();
   const names = readCompareNames(params);
-  const recommended = recommendedName(names);
   const comparisonConsultId = comparisonConsultIdFrom(params);
   const [consult, setConsult] = useState<ComparisonConsult | null>(null);
+  const recommended =
+    consult?.properties.find((property) => property.propertyAnalysisId === consult.recommendedPropertyAnalysisId)?.name ??
+    recommendedName(names);
   const [savedOpen, setSavedOpen] = useState(false);
   const query = params.toString();
 
@@ -62,8 +81,8 @@ function CompareResultScreen() {
         <AnalysisPanel variant="fill">
           {consult ? (
             <div className="compare-summary">
-              {/* description, prosAndCons*/}
               <p className="compare-summary-lead">{consult.summary}</p>
+              {consult.description ? <p className="compare-summary-note">{consult.description}</p> : null}
             </div>
           ) : (
             <div className="compare-summary">
@@ -95,7 +114,7 @@ function CompareResultScreen() {
                 <tr key={row}>
                   <th scope="row">{row}</th>
                   {names.map((name, index) => (
-                    <td key={`${row}-${name}-${index}`}>값</td>
+                    <td key={`${row}-${name}-${index}`}>{tableValue(row, consult?.properties.find((property) => property.name === name))}</td>
                   ))}
                 </tr>
               ))}

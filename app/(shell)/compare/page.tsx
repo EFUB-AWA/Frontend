@@ -27,6 +27,7 @@ type PropertyListResponse = {
 
 type PropertyItem = {
   propertyId: number;
+  propertyAnalysisId: number | null;
   name: string;
   address: string;
   addressDetail: string;
@@ -91,7 +92,42 @@ async function getProperties(startupConditionId: number, accessToken: string) {
 }
 
 // POST /api/consultations/comparisons
-async function createComparison(propertyIds: number[], accessToken: string) {
+type AnalysisHistory = {
+  analyses: {
+    status: string;
+    properties: {
+      propertyAnalysisId: number | null;
+      candidatePropertyId: number;
+    }[];
+  }[];
+};
+
+async function getLatestAnalysisIds(accessToken: string) {
+  const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
+  const response = await fetch(`${baseUrl}/api/analyses`, {
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+  });
+
+  if (response.status !== 200) return new Map<number, number>();
+
+  const history = (await response.json()) as AnalysisHistory;
+  const ids = new Map<number, number>();
+
+  for (const run of history.analyses) {
+    if (run.status !== "COMPLETED") continue;
+    for (const property of run.properties) {
+      if (property.propertyAnalysisId == null || ids.has(property.candidatePropertyId)) continue;
+      ids.set(property.candidatePropertyId, property.propertyAnalysisId);
+    }
+  }
+
+  return ids;
+}
+
+async function createComparison(propertyAnalysisIds: number[], accessToken: string) {
   const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
   const response = await fetch(`${baseUrl}/api/consultations/comparisons`, {
     method: "POST",
@@ -99,10 +135,10 @@ async function createComparison(propertyIds: number[], accessToken: string) {
       "Content-Type": "application/json",
       Authorization: `Bearer ${accessToken}`,
     },
-    body: JSON.stringify({ propertyIds }),
+    body: JSON.stringify({ propertyAnalysisIds }),
   });
 
-  if (response.status !== 201) return null;
+  if (response.status !== 201 && response.status !== 200) return null;
 
   const created = (await response.json()) as CreatedComparison;
   return created;
@@ -127,12 +163,16 @@ export default function ComparePage() {
     getMyStartupConditionId(accessToken).then(async (startupConditionId) => {
       if (ignore || startupConditionId === null) return;
 
-      const properties = await getProperties(startupConditionId, accessToken);
+      const [properties, analysisIds] = await Promise.all([
+        getProperties(startupConditionId, accessToken),
+        getLatestAnalysisIds(accessToken),
+      ]);
       if (ignore) return;
 
       setItems(
         properties.map((property) => ({
           propertyId: property.propertyId,
+          propertyAnalysisId: analysisIds.get(property.propertyId) ?? null,
           name: property.name,
           address: property.address,
           addressDetail: property.addressDetail,
@@ -176,19 +216,22 @@ export default function ComparePage() {
   }
 
   async function startComparison() {
-    // 비교 분석 이름은 생성 요청에 없음. 2개 이상 3개 이하
     const accessToken = window.localStorage.getItem("accessToken");
-    const propertyIds = chips.filter((chip) => chip.included).map((chip) => Number(chip.id));
-    if (!accessToken || propertyIds.length < 2 || propertyIds.length > 3) return;
+    const included = chips.filter((chip) => chip.included);
+    const propertyAnalysisIds = included.flatMap((chip) => {
+      const item = items.find((entry) => String(entry.propertyId) === chip.id);
+      return item?.propertyAnalysisId == null ? [] : [item.propertyAnalysisId];
+    });
+    if (!accessToken || included.length < 2 || included.length > 3 || propertyAnalysisIds.length !== included.length) return;
 
-    const created = await createComparison(propertyIds, accessToken);
+    const created = await createComparison(propertyAnalysisIds, accessToken);
     if (!created) return;
 
     const params = new URLSearchParams({ flow: "compare" });
     params.set("comparisonConsultId", String(created.comparisonConsultId));
     const trimmed = analysisName.trim();
     if (trimmed) params.set("name", trimmed);
-    chips.filter((chip) => chip.included).forEach((chip) => params.append("item", chip.name));
+    included.forEach((chip) => params.append("item", chip.name));
     router.push(`/analysis/loading?${params.toString()}`);
   }
 

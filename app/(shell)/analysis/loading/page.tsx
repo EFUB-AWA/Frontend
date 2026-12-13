@@ -90,8 +90,10 @@ function AnalysisLoadingScreen() {
 
   if (isCompare) {
     const items = params.getAll("item");
+    const comparisonConsultId = params.get("comparisonConsultId");
     const next = new URLSearchParams();
     if (name) next.set("name", name);
+    if (comparisonConsultId) next.set("comparisonConsultId", comparisonConsultId);
     items.forEach((item) => next.append("item", item));
 
     return (
