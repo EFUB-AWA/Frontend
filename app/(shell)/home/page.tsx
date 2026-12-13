@@ -1,7 +1,7 @@
 // app/(shell)/home/page.tsx
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 
 interface ConditionItem {
@@ -18,49 +18,238 @@ interface PropertyItem {
   id: string;
   date: string;
   title: string;
-  district: string;
-  floor: string;
-  area: string;
-  category: string;
-  status: string;
+  address: string;
+  addressDetail: string;
+  mappingStatus: string;
   isLiked: boolean;
 }
 
-const INITIAL_CONDITIONS: ConditionItem[] = [
-  { id: 'c1', date: '2026.10.10', title: '조건 제목', category: '카페', location: '서울 성동구', budget: '예산 8,000만원', isLiked: false },
-  { id: 'c2', date: '2026.10.10', title: '조건 제목', category: '카페', location: '서울 성동구', budget: '예산 8,000만원', isLiked: false },
-  { id: 'c3', date: '2026.10.10', title: '조건 제목', category: '카페', location: '서울 성동구', budget: '예산 8,000만원', isLiked: false },
-  { id: 'c4', date: '2026.10.10', title: '조건 제목', category: '카페', location: '서울 성동구', budget: '예산 8,000만원', isLiked: false },
-  { id: 'c5', date: '2026.10.10', title: '조건 제목', category: '카페', location: '서울 성동구', budget: '예산 8,000만원', isLiked: false },
-];
+interface StartupConditionResponse {
+  startupConditionId: number;
+  title: string;
+  industryId?: number;
+  industryName?: string;
+  preferredRegionCode?: string;
+  preferredRegionName?: string;
+  totalCapital?: number;
+  availableCapital?: number;
+  loanAmount?: number;
+  monthlyLaborCost?: number;
+  costOfSalesRate?: number;
+  monthlyOtherOperatingCost?: number;
+  monthlyTotalOperatingCost?: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
 
-const INITIAL_PROPERTIES: PropertyItem[] = [
-  { id: 'p1', date: '2026.10.10', title: '연남동 1층 상가', district: '서울 마포구', floor: '1층', area: '18평', category: '카페', status: '안정', isLiked: false },
-  { id: 'p2', date: '2026.10.10', title: '연남동 1층 상가', district: '서울 마포구', floor: '1층', area: '18평', category: '카페', status: '안정', isLiked: false },
-  { id: 'p3', date: '2026.10.10', title: '연남동 1층 상가', district: '서울 마포구', floor: '1층', area: '18평', category: '카페', status: '안정', isLiked: false },
-  { id: 'p4', date: '2026.10.10', title: '연남동 1층 상가', district: '서울 마포구', floor: '1층', area: '18평', category: '카페', status: '안정', isLiked: false },
-  { id: 'p5', date: '2026.10.10', title: '연남동 1층 상가', district: '서울 마포구', floor: '1층', area: '18평', category: '카페', status: '안정', isLiked: false },
-];
+interface PropertyListResponse {
+  properties?: Array<{
+    propertyId: number;
+    name: string;
+    address: string;
+    addressDetail?: string | null;
+    mappingStatus?: string;
+    createdAt?: string;
+    updatedAt?: string;
+  }>;
+  total?: number;
+}
+
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? '';
+let reissuePromise: Promise<string | null> | null = null;
+
+function clearAuthAndGoLogin() {
+  if (typeof window === 'undefined') return;
+  localStorage.removeItem('accessToken');
+  localStorage.removeItem('authUser');
+  // window.location.replace('/login');
+}
+
+async function reissueAccessToken(): Promise<string | null> {
+  if (reissuePromise) return reissuePromise;
+
+  reissuePromise = (async () => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/auth/reissue`, {
+        method: 'POST',
+        credentials: 'include',
+      });
+
+      if (!res.ok) {
+        clearAuthAndGoLogin();
+        return null;
+      }
+
+      const data = await res.json().catch(() => null);
+      if (!data?.accessToken) {
+        clearAuthAndGoLogin();
+        return null;
+      }
+
+      localStorage.setItem('accessToken', data.accessToken);
+      return data.accessToken as string;
+    } catch {
+      clearAuthAndGoLogin();
+      return null;
+    } finally {
+      reissuePromise = null;
+    }
+  })();
+
+  return reissuePromise;
+}
+
+async function authFetch(path: string, init: RequestInit = {}) {
+  const token = typeof window !== 'undefined' ? localStorage.getItem('accessToken') : null;
+  const headers = new Headers(init.headers);
+
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+  if (init.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+
+  let response = await fetch(`${API_BASE_URL}${path}`, {
+    ...init,
+    headers,
+    credentials: 'include',
+  });
+
+  if (response.status === 401) {
+    const newToken = await reissueAccessToken();
+    if (!newToken) {
+      return response;
+    }
+
+    const retryHeaders = new Headers(init.headers);
+    retryHeaders.set('Authorization', `Bearer ${newToken}`);
+    if (init.body && !retryHeaders.has('Content-Type')) {
+      retryHeaders.set('Content-Type', 'application/json');
+    }
+
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      ...init,
+      headers: retryHeaders,
+      credentials: 'include',
+    });
+
+    if (response.status === 401) {
+      clearAuthAndGoLogin();
+    }
+  }
+
+  return response;
+}
+
+function formatDate(raw?: string): string {
+  if (!raw) return '2026.10.10';
+  const normalized = raw.slice(0, 10).replace(/-/g, '.');
+  return normalized || '2026.10.10';
+}
+
+function formatCapital(amount?: number): string {
+  if (typeof amount !== 'number' || Number.isNaN(amount)) return '가용자금 정보 없음';
+  return `가용자금 ${amount.toLocaleString('ko-KR')}원`;
+}
+
+function mapConditionItem(data: StartupConditionResponse): ConditionItem {
+  return {
+    id: String(data.startupConditionId),
+    date: formatDate(data.createdAt ?? data.updatedAt),
+    title: data.title || '조건 제목',
+    category: data.industryName || '업종 미지정',
+    location: data.preferredRegionName || '지역 미지정',
+    budget: formatCapital(data.availableCapital),
+    isLiked: false,
+  };
+}
+
+function mapPropertyItems(data: PropertyListResponse): PropertyItem[] {
+  const list = Array.isArray(data.properties) ? data.properties : [];
+  return list.map((prop) => ({
+    id: String(prop.propertyId),
+    date: formatDate(prop.createdAt ?? prop.updatedAt),
+    title: prop.name || '상가 매물',
+    address: prop.address || '주소 정보 없음',
+    addressDetail: prop.addressDetail ?? '',
+    mappingStatus: prop.mappingStatus || 'MAPPED',
+    isLiked: false,
+  }));
+}
 
 export default function HomeDashboardPage() {
   const router = useRouter();
 
   const [activeTab, setActiveTab] = useState<'conditions' | 'properties'>('conditions');
-  const [conditions, setConditions] = useState<ConditionItem[]>(INITIAL_CONDITIONS);
-  const [properties, setProperties] = useState<PropertyItem[]>(INITIAL_PROPERTIES);
+  const [conditions, setConditions] = useState<ConditionItem[]>([]);
+  const [properties, setProperties] = useState<PropertyItem[]>([]);
+  const [propertyTotal, setPropertyTotal] = useState<number>(0);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [onlyLiked, setOnlyLiked] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
 
-  // 👇 1. 삭제 모달 대상 상태 (null이면 모달 닫힘)
   const [deleteTarget, setDeleteTarget] = useState<{
     type: 'condition' | 'property';
     id: string;
   } | null>(null);
 
-  // 👇 2. 토스트 알림 표시 상태
   const [showToast, setShowToast] = useState(false);
+
+  const fetchDashboardData = useCallback(async () => {
+    setIsLoading(true);
+    setErrorMessage(null);
+
+    try {
+      const condRes = await authFetch('/api/startup-conditions/me');
+
+      if (condRes.status === 404) {
+        setConditions([]);
+        setProperties([]);
+        setPropertyTotal(0);
+        return;
+      }
+
+      if (!condRes.ok) {
+        const errJson = await condRes.json().catch(() => null);
+        throw new Error(errJson?.message || `창업 조건 조회 실패 (${condRes.status})`);
+      }
+
+      const condJson = (await condRes.json()) as StartupConditionResponse;
+      const mappedCondition = mapConditionItem(condJson);
+      setConditions([mappedCondition]);
+
+      const propRes = await authFetch(
+        `/api/startup-conditions/${encodeURIComponent(mappedCondition.id)}/properties`
+      );
+
+      if (!propRes.ok) {
+        const errJson = await propRes.json().catch(() => null);
+        throw new Error(errJson?.message || `후보 매물 조회 실패 (${propRes.status})`);
+      }
+
+      const propJson = (await propRes.json()) as PropertyListResponse;
+      setProperties(mapPropertyItems(propJson));
+      setPropertyTotal(
+        typeof propJson.total === 'number'
+          ? propJson.total
+          : (propJson.properties?.length ?? 0)
+      );
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : '데이터를 불러오는 중 오류가 발생했습니다.'
+      );
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchDashboardData();
+  }, [fetchDashboardData]);
 
   const handleTabChange = (tab: 'conditions' | 'properties') => {
     setActiveTab(tab);
@@ -81,20 +270,22 @@ export default function HomeDashboardPage() {
     );
   };
 
-  // 👇 3. 모달에서 '확인' 클릭 시 실제 삭제 실행 및 토스트 노출
   const handleConfirmDelete = () => {
     if (!deleteTarget) return;
 
     if (deleteTarget.type === 'condition') {
       setConditions((prev) => prev.filter((item) => item.id !== deleteTarget.id));
     } else {
-      setProperties((prev) => prev.filter((item) => item.id !== deleteTarget.id));
+      setProperties((prev) => {
+        const next = prev.filter((item) => item.id !== deleteTarget.id);
+        setPropertyTotal((total) => Math.max(0, total - (prev.length - next.length)));
+        return next;
+      });
     }
 
     setDeleteTarget(null);
     setShowToast(true);
 
-    // 2.5초 후 토스트 자동 숨김
     setTimeout(() => {
       setShowToast(false);
     }, 2500);
@@ -115,8 +306,8 @@ export default function HomeDashboardPage() {
     return properties.filter((item) => {
       const matchesSearch =
         item.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        item.district.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        item.category.toLowerCase().includes(searchQuery.toLowerCase());
+        item.address.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        item.addressDetail.toLowerCase().includes(searchQuery.toLowerCase());
       const matchesLike = onlyLiked ? item.isLiked : true;
       return matchesSearch && matchesLike;
     });
@@ -125,7 +316,6 @@ export default function HomeDashboardPage() {
   return (
     <div className="min-h-screen bg-white pt-12 pb-24 relative">
       <div className="max-w-5xl mx-auto px-4 sm:px-6">
-        {/* 1. 상단 타이틀 영역 */}
         <header className="mb-8">
           <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 tracking-tight mb-2">
             내 창업 한 눈에 보기
@@ -135,7 +325,6 @@ export default function HomeDashboardPage() {
           </p>
         </header>
 
-        {/* 2. 요약 통계 카드 2개 */}
         <section className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-10">
           <div
             onClick={() => handleTabChange('conditions')}
@@ -153,12 +342,11 @@ export default function HomeDashboardPage() {
           >
             <p className="text-xs font-medium text-gray-600 mb-2">저장한 매물</p>
             <p className="text-2xl sm:text-3xl font-extrabold text-[#1D74F5]">
-              {properties.length}건
+              {propertyTotal}건
             </p>
           </div>
         </section>
 
-        {/* 3. 탭 네비게이션 */}
         <div className="flex border-b border-gray-200 mb-6">
           <button
             type="button"
@@ -191,7 +379,6 @@ export default function HomeDashboardPage() {
           </button>
         </div>
 
-        {/* 4. 검색 & 필터 & 추가 버튼 컨트롤 바 */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
           <div className="flex flex-wrap items-center gap-4">
             <div className="relative w-64 sm:w-72">
@@ -246,12 +433,26 @@ export default function HomeDashboardPage() {
           </button>
         </div>
 
-        {/* 5. 카드 리스트 영역 */}
         <section className="space-y-3">
-          {activeTab === 'conditions' ? (
+          {isLoading ? (
+            <div className="py-16 text-center text-sm text-gray-400 border border-dashed border-gray-200 rounded-2xl">
+              데이터를 불러오는 중입니다...
+            </div>
+          ) : errorMessage ? (
+            <div className="py-12 px-4 text-center border border-red-200 bg-red-50/40 rounded-2xl">
+              <p className="text-sm text-red-600 mb-3">{errorMessage}</p>
+              <button
+                type="button"
+                onClick={fetchDashboardData}
+                className="px-4 py-2 bg-[#18181B] text-white text-xs font-medium rounded-lg cursor-pointer"
+              >
+                다시 시도
+              </button>
+            </div>
+          ) : activeTab === 'conditions' ? (
             filteredConditions.length > 0 ? (
               filteredConditions.map((item, idx) => {
-                const showDateHeader = idx === 0 || idx === 1 || idx === 4;
+                const showDateHeader = idx === 0;
                 return (
                   <React.Fragment key={item.id}>
                     {showDateHeader && (
@@ -299,7 +500,6 @@ export default function HomeDashboardPage() {
                           수정
                         </button>
 
-                        {/* 삭제 버튼 클릭 시 모달 오픈 */}
                         <button
                           type="button"
                           onClick={() => setDeleteTarget({ type: 'condition', id: item.id })}
@@ -319,7 +519,11 @@ export default function HomeDashboardPage() {
             )
           ) : filteredProperties.length > 0 ? (
             filteredProperties.map((item, idx) => {
-              const showDateHeader = idx === 0 || idx === 2;
+              const showDateHeader = idx === 0;
+              const fullAddress = item.addressDetail
+                ? `${item.address} ${item.addressDetail}`
+                : item.address;
+
               return (
                 <React.Fragment key={item.id}>
                   {showDateHeader && (
@@ -333,7 +537,7 @@ export default function HomeDashboardPage() {
                         {item.title}
                       </h3>
                       <p className="text-xs text-gray-500">
-                        {item.district} · {item.floor} · {item.area} · {item.category} · {item.status}
+                        {fullAddress} · {item.mappingStatus}
                       </p>
                     </div>
 
@@ -367,7 +571,6 @@ export default function HomeDashboardPage() {
                         수정
                       </button>
 
-                      {/* 삭제 버튼 클릭 시 모달 오픈 */}
                       <button
                         type="button"
                         onClick={() => setDeleteTarget({ type: 'property', id: item.id })}
@@ -387,7 +590,6 @@ export default function HomeDashboardPage() {
           )}
         </section>
 
-        {/* 6. 하단 페이지네이션 */}
         <div className="flex items-center justify-center gap-2 mt-12">
           {[1, 2].map((page) => (
             <button
@@ -406,17 +608,14 @@ export default function HomeDashboardPage() {
         </div>
       </div>
 
-      {/* ======================================================== */}
-      {/* 👇 4. 삭제 확인 모달 UI (피그마 시안 반영)                  */}
-      {/* ======================================================== */}
       {deleteTarget && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4"
-          onClick={() => setDeleteTarget(null)} // 배경 클릭 시 닫기
+          onClick={() => setDeleteTarget(null)}
         >
           <div
             className="w-full max-w-[360px] bg-white rounded-3xl p-7 text-center shadow-xl"
-            onClick={(e) => e.stopPropagation()} // 모달 내부 클릭 시 닫힘 방지
+            onClick={(e) => e.stopPropagation()}
           >
             <h2 className="text-lg font-bold text-gray-900 mb-2.5">
               {deleteTarget.type === 'property'
@@ -449,9 +648,6 @@ export default function HomeDashboardPage() {
         </div>
       )}
 
-      {/* ======================================================== */}
-      {/* 👇 5. 삭제 완료 토스트 알림 UI (피그마 시안 반영)           */}
-      {/* ======================================================== */}
       {showToast && (
         <div className="fixed bottom-10 left-1/2 -translate-x-1/2 z-50 bg-[#3B3B3B] text-white px-6 py-3.5 rounded-2xl shadow-lg flex items-center gap-2.5 text-sm font-medium transition-all">
           <svg
