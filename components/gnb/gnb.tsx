@@ -1,3 +1,4 @@
+// components/gnb/gnb.tsx
 import Link from "next/link";
 
 const menus = [
@@ -26,7 +27,9 @@ export function Gnb() {
           <input type="search" placeholder="검색어를 입력해주세요" aria-label="검색" />
           <img src="/icon.svg/search-line.svg" alt="" />
         </label>
-        <img className="gnb-user" src="/icon.svg/user-square.svg" alt="" />
+        <Link href="/mypage" aria-label="마이페이지">
+          <img className="gnb-user" src="/icon.svg/user-square.svg" alt="마이페이지" />
+        </Link>
       </div>
     </header>
   );
