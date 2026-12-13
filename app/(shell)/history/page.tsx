@@ -1,11 +1,18 @@
 // app/(shell)/history/page.tsx
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
+
+interface ComparedProperty {
+  propertyId: number;
+  name: string;
+}
 
 interface HistoryItem {
   id: string;
+  comparisonConsultId: number;
+  analysisRunId: number;
   date: string;
   title: string;
   detail: string;
@@ -13,37 +20,213 @@ interface HistoryItem {
   isLiked: boolean;
 }
 
-const INITIAL_HISTORY: HistoryItem[] = [
-  { id: 'h1', date: '2026.10.10', title: '연남동 1층 상가', detail: '서울 마포구 · 1층 · 18평 · 카페 · 안정', tag: '연남동 후보 1번', isLiked: false },
-  { id: 'h2', date: '2026.10.10', title: '연남동 1층 상가', detail: '서울 마포구 · 1층 · 18평 · 카페 · 안정', tag: '연남동 후보 1번', isLiked: true },
-  { id: 'h3', date: '2026.10.10', title: '연남동 1층 상가', detail: '서울 마포구 · 1층 · 18평 · 카페 · 안정', tag: '연남동 후보 1번', isLiked: false },
-  { id: 'h4', date: '2026.10.10', title: '연남동 1층 상가', detail: '서울 마포구 · 1층 · 18평 · 카페 · 안정', tag: '연남동 후보 1번', isLiked: false },
-  { id: 'h5', date: '2026.10.10', title: '연남동 1층 상가', detail: '서울 마포구 · 1층 · 18평 · 카페 · 안정', tag: '연남동 후보 1번', isLiked: false },
-  { id: 'h6', date: '2026.10.10', title: '연남동 1층 상가', detail: '서울 마포구 · 1층 · 18평 · 카페 · 안정', tag: '연남동 후보 1번', isLiked: false },
-];
+interface ComparisonListResponse {
+  consultations?: Array<{
+    comparisonConsultId: number;
+    analysisRunId?: number;
+    properties?: ComparedProperty[];
+    completedAt?: string;
+  }>;
+  hasNext?: boolean;
+  nextCursor?: number | null;
+}
+
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? '';
+const PAGE_SIZE = 10;
+let reissuePromise: Promise<string | null> | null = null;
+
+function clearAuthAndGoLogin() {
+  if (typeof window === 'undefined') return;
+  localStorage.removeItem('accessToken');
+  localStorage.removeItem('authUser');
+  window.location.replace('/login');
+}
+
+async function reissueAccessToken(): Promise<string | null> {
+  if (reissuePromise) return reissuePromise;
+
+  reissuePromise = (async () => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/auth/reissue`, {
+        method: 'POST',
+        credentials: 'include',
+      });
+
+      if (!res.ok) {
+        clearAuthAndGoLogin();
+        return null;
+      }
+
+      const data = await res.json().catch(() => null);
+      if (!data?.accessToken) {
+        clearAuthAndGoLogin();
+        return null;
+      }
+
+      localStorage.setItem('accessToken', data.accessToken);
+      return data.accessToken as string;
+    } catch {
+      clearAuthAndGoLogin();
+      return null;
+    } finally {
+      reissuePromise = null;
+    }
+  })();
+
+  return reissuePromise;
+}
+
+async function authFetch(path: string, init: RequestInit = {}) {
+  const token = typeof window !== 'undefined' ? localStorage.getItem('accessToken') : null;
+  const headers = new Headers(init.headers);
+
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+  if (init.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+
+  let response = await fetch(`${API_BASE_URL}${path}`, {
+    ...init,
+    headers,
+    credentials: 'include',
+  });
+
+  if (response.status === 401) {
+    const newToken = await reissueAccessToken();
+    if (!newToken) {
+      return response;
+    }
+
+    const retryHeaders = new Headers(init.headers);
+    retryHeaders.set('Authorization', `Bearer ${newToken}`);
+    if (init.body && !retryHeaders.has('Content-Type')) {
+      retryHeaders.set('Content-Type', 'application/json');
+    }
+
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      ...init,
+      headers: retryHeaders,
+      credentials: 'include',
+    });
+
+    if (response.status === 401) {
+      clearAuthAndGoLogin();
+    }
+  }
+
+  return response;
+}
+
+function formatDate(raw?: string): string {
+  if (!raw) return '2026.10.10';
+  const normalized = raw.slice(0, 10).replace(/-/g, '.');
+  return normalized || '2026.10.10';
+}
+
+function mapComparisonItems(data: ComparisonListResponse): HistoryItem[] {
+  const list = Array.isArray(data.consultations) ? data.consultations : [];
+  return list.map((item) => {
+    const props = Array.isArray(item.properties) ? item.properties : [];
+    const propNames = props.map((p) => p.name).filter(Boolean);
+    const title =
+      propNames.length > 0
+        ? propNames.join(' vs ')
+        : `비교 분석 #${item.comparisonConsultId}`;
+    const detail =
+      propNames.length > 0
+        ? `비교 매물 ${propNames.length}곳 · ${propNames.join(' · ')}`
+        : `분석 실행 #${item.analysisRunId ?? '-'}`;
+
+    return {
+      id: String(item.comparisonConsultId),
+      comparisonConsultId: item.comparisonConsultId,
+      analysisRunId: item.analysisRunId ?? 0,
+      date: formatDate(item.completedAt),
+      title,
+      detail,
+      tag: props[0]?.name ? `${props[0].name} 포함` : `비교 #${item.comparisonConsultId}`,
+      isLiked: false,
+    };
+  });
+}
 
 export default function ComparisonHistoryPage() {
   const router = useRouter();
 
-  const [historyList, setHistoryList] = useState<HistoryItem[]>(INITIAL_HISTORY);
+  const [historyList, setHistoryList] = useState<HistoryItem[]>([]);
+  const [hasNext, setHasNext] = useState(false);
+  const [nextCursor, setNextCursor] = useState<number | null>(null);
+
+  const [isLoading, setIsLoading] = useState(true);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
   const [searchQuery, setSearchQuery] = useState('');
   const [onlyLiked, setOnlyLiked] = useState(false);
-  const [currentPage, setCurrentPage] = useState(1);
 
-  // 👇 삭제 모달 상태 관리 (null이면 모달 닫힘)
   const [deleteId, setDeleteId] = useState<string | null>(null);
-
-  // 👇 삭제 완료 토스트 알림 상태 관리
   const [showToast, setShowToast] = useState(false);
 
-  // 하트(관심 비교) 토글
+  const fetchComparisons = useCallback(
+    async ({ cursor, append }: { cursor?: number | null; append: boolean }) => {
+      if (append) {
+        setIsLoadingMore(true);
+      } else {
+        setIsLoading(true);
+        setErrorMessage(null);
+      }
+
+      try {
+        const params = new URLSearchParams({ size: String(PAGE_SIZE) });
+        if (typeof cursor === 'number') {
+          params.set('cursor', String(cursor));
+        }
+
+        const res = await authFetch(`/api/consultations/comparisons?${params.toString()}`);
+
+        if (!res.ok) {
+          if (res.status === 401) {
+            setErrorMessage('인증이 필요합니다.');
+            return;
+          }
+          const errJson = await res.json().catch(() => null);
+          throw new Error(errJson?.message || `비교 이력 조회 실패 (${res.status})`);
+        }
+
+        const json = (await res.json()) as ComparisonListResponse;
+        const mapped = mapComparisonItems(json);
+
+        setHistoryList((prev) => {
+          if (!append) return mapped;
+          const existingIds = new Set(prev.map((item) => item.id));
+          return [...prev, ...mapped.filter((item) => !existingIds.has(item.id))];
+        });
+        setHasNext(Boolean(json.hasNext));
+        setNextCursor(typeof json.nextCursor === 'number' ? json.nextCursor : null);
+      } catch (err) {
+        setErrorMessage(
+          err instanceof Error ? err.message : '비교 이력을 불러오는 중 오류가 발생했습니다.'
+        );
+      } finally {
+        setIsLoading(false);
+        setIsLoadingMore(false);
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    fetchComparisons({ append: false });
+  }, [fetchComparisons]);
+
   const toggleLike = (id: string) => {
     setHistoryList((prev) =>
       prev.map((item) => (item.id === id ? { ...item, isLiked: !item.isLiked } : item))
     );
   };
 
-  // 모달에서 '확인' 클릭 시 실제 삭제 수행 및 토스트 노출
   const handleConfirmDelete = () => {
     if (!deleteId) return;
 
@@ -51,13 +234,11 @@ export default function ComparisonHistoryPage() {
     setDeleteId(null);
     setShowToast(true);
 
-    // 2.5초 후 토스트 자동 숨김
     setTimeout(() => {
       setShowToast(false);
     }, 2500);
   };
 
-  // 검색어 및 관심 필터링 적용
   const filteredHistory = useMemo(() => {
     return historyList.filter((item) => {
       const matchesSearch =
@@ -72,8 +253,6 @@ export default function ComparisonHistoryPage() {
   return (
     <div className="min-h-screen bg-white pt-12 pb-24 relative">
       <div className="max-w-5xl mx-auto px-4 sm:px-6">
-        
-        {/* 1. 상단 타이틀 영역 */}
         <header className="text-center mb-14">
           <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 tracking-tight mb-3">
             이전에 비교한 내용을 다시 확인해보세요.
@@ -83,12 +262,10 @@ export default function ComparisonHistoryPage() {
           </p>
         </header>
 
-        {/* 2. 컨트롤 바 (관심 비교 필터 & 검색창) */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
           <h2 className="text-base font-bold text-gray-900">내 비교 분석 목록</h2>
 
           <div className="flex flex-wrap items-center gap-4">
-            {/* 관심 비교만 보기 체크박스/토글 */}
             <button
               type="button"
               onClick={() => setOnlyLiked((prev) => !prev)}
@@ -108,7 +285,6 @@ export default function ComparisonHistoryPage() {
               <span>관심 비교 분석만 보기</span>
             </button>
 
-            {/* 검색 입력창 */}
             <div className="relative w-64 sm:w-72">
               <input
                 type="text"
@@ -131,12 +307,27 @@ export default function ComparisonHistoryPage() {
           </div>
         </div>
 
-        {/* 3. 비교 이력 리스트 영역 */}
         <section className="space-y-3">
-          {filteredHistory.length > 0 ? (
+          {isLoading ? (
+            <div className="py-16 text-center text-sm text-gray-400 border border-dashed border-gray-200 rounded-2xl">
+              비교 이력을 불러오는 중입니다...
+            </div>
+          ) : errorMessage ? (
+            <div className="py-12 px-4 text-center border border-red-200 bg-red-50/40 rounded-2xl">
+              <p className="text-sm text-red-600 mb-3">{errorMessage}</p>
+              <button
+                type="button"
+                onClick={() => fetchComparisons({ append: false })}
+                className="px-4 py-2 bg-[#18181B] text-white text-xs font-medium rounded-lg cursor-pointer"
+              >
+                다시 시도
+              </button>
+            </div>
+          ) : filteredHistory.length > 0 ? (
             filteredHistory.map((item, idx) => {
-              // 시안처럼 특정 위치에 날짜 표시
-              const showDateHeader = idx === 0 || idx === 3;
+              const prevDate = idx > 0 ? filteredHistory[idx - 1].date : null;
+              const showDateHeader = idx === 0 || prevDate !== item.date;
+
               return (
                 <React.Fragment key={item.id}>
                   {showDateHeader && (
@@ -144,7 +335,12 @@ export default function ComparisonHistoryPage() {
                       {item.date}
                     </p>
                   )}
-                  <div className="border border-gray-200 rounded-2xl px-6 py-5 flex items-center justify-between hover:border-gray-300 transition-all bg-white">
+                  <div
+                    onClick={() =>
+                      router.push(`/history/${item.comparisonConsultId}`)
+                    }
+                    className="border border-gray-200 rounded-2xl px-6 py-5 flex items-center justify-between hover:border-gray-300 transition-all bg-white cursor-pointer"
+                  >
                     <div>
                       <h3 className="text-base font-bold text-gray-900 mb-1.5">
                         {item.title}
@@ -154,13 +350,14 @@ export default function ComparisonHistoryPage() {
                       </p>
                     </div>
 
-                    <div className="flex items-center gap-3">
-                      {/* 후보 태그 버튼 */}
+                    <div
+                      className="flex items-center gap-3"
+                      onClick={(e) => e.stopPropagation()}
+                    >
                       <span className="px-3.5 py-1.5 bg-[#1D74F5] text-white text-xs font-medium rounded-lg">
                         {item.tag}
                       </span>
 
-                      {/* 하트 버튼 */}
                       <button
                         type="button"
                         onClick={() => toggleLike(item.id)}
@@ -182,7 +379,6 @@ export default function ComparisonHistoryPage() {
                         )}
                       </button>
 
-                      {/* 삭제 버튼 (클릭 시 모달 오픈) */}
                       <button
                         type="button"
                         onClick={() => setDeleteId(item.id)}
@@ -202,28 +398,20 @@ export default function ComparisonHistoryPage() {
           )}
         </section>
 
-        {/* 4. 하단 페이지네이션 */}
-        <div className="flex items-center justify-center gap-2 mt-12">
-          {[1, 2].map((page) => (
+        {hasNext && nextCursor !== null && (
+          <div className="flex items-center justify-center mt-10">
             <button
-              key={page}
               type="button"
-              onClick={() => setCurrentPage(page)}
-              className={`w-7 h-7 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
-                currentPage === page
-                  ? 'bg-[#18181B] text-white'
-                  : 'text-gray-600 hover:bg-gray-100'
-              }`}
+              disabled={isLoadingMore}
+              onClick={() => fetchComparisons({ cursor: nextCursor, append: true })}
+              className="px-5 py-2.5 bg-[#18181B] hover:bg-black disabled:opacity-50 text-white text-xs sm:text-sm font-medium rounded-xl transition-colors cursor-pointer"
             >
-              {page}
+              {isLoadingMore ? '불러오는 중...' : '더 보기'}
             </button>
-          ))}
-        </div>
+          </div>
+        )}
       </div>
 
-      {/* ======================================================== */}
-      {/* 👇 5. 비교 분석 삭제 확인 모달 (시안 반영)                 */}
-      {/* ======================================================== */}
       {deleteId && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4"
@@ -260,9 +448,6 @@ export default function ComparisonHistoryPage() {
         </div>
       )}
 
-      {/* ======================================================== */}
-      {/* 👇 6. 삭제 완료 토스트 알림 (시안 반영)                    */}
-      {/* ======================================================== */}
       {showToast && (
         <div className="fixed bottom-10 left-1/2 -translate-x-1/2 z-50 bg-[#3B3B3B] text-white px-6 py-3.5 rounded-2xl shadow-lg flex items-center gap-2.5 text-sm font-medium transition-all">
           <svg
