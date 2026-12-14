@@ -64,7 +64,7 @@ function CompareResultScreen() {
   }, [comparisonConsultId]);
 
   async function saveResult() {
-    const accessToken: string | null = null;
+    const accessToken = window.localStorage.getItem("accessToken");
     if (accessToken === null || comparisonConsultId === null) return;
 
     const saved = await saveComparisonConsult(comparisonConsultId, accessToken);

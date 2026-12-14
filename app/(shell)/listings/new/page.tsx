@@ -155,6 +155,68 @@ async function createProperty(body: CreatePropertyBody, accessToken: string) {
   return { ok: false as const, status: response.status, failed };
 }
 
+type PropertyDetail = {
+  propertyId: number;
+  name: string;
+  address: string;
+  addressDetail: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  areaM2: number;
+  deposit: number;
+  monthlyRent: number;
+  keyMoney: number;
+  monthlyManagementFee: number;
+};
+
+function wonToManWon(won: number | null) {
+  if (won == null) return "";
+  return String(won / 10000);
+}
+
+async function getProperty(propertyId: number, accessToken: string) {
+  const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
+  const response = await fetch(`${baseUrl}/api/properties/${propertyId}`, {
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+  });
+
+  if (response.status !== 200) return null;
+
+  const property = (await response.json()) as PropertyDetail;
+  return property;
+}
+
+async function updateProperty(
+  propertyId: number,
+  body: {
+    name: string;
+    areaM2: number;
+    deposit: number;
+    monthlyRent: number;
+    keyMoney: number;
+    monthlyManagementFee: number;
+  },
+  accessToken: string,
+) {
+  const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
+  const response = await fetch(`${baseUrl}/api/properties/${propertyId}`, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify(body),
+  });
+
+  if (response.status === 200) return { ok: true as const };
+
+  const failed = (await response.json().catch(() => null)) as { message?: string } | null;
+  return { ok: false as const, message: failed?.message || "매물을 수정하지 못했습니다." };
+}
+
 const contractFields = [
   { key: "deposit", label: "보증금" },
   { key: "monthly_rent", label: "월세" },
@@ -402,6 +464,40 @@ export default function NewListingPage() {
   const [step, setStep] = useState<ListingStep>("location");
   const [draft, setDraft] = useState<ListingDraft>(emptyDraft);
   const [mapPoint, setMapPoint] = useState<MapPoint | null>(null);
+  const [propertyId, setPropertyId] = useState<number | null>(null);
+
+  useEffect(() => {
+    const raw = new URLSearchParams(window.location.search).get("edit");
+    const id = raw === null ? Number.NaN : Number(raw);
+    if (!Number.isInteger(id)) return;
+
+    setPropertyId(id);
+    const accessToken = window.localStorage.getItem("accessToken");
+    if (!accessToken) return;
+
+    let ignore = false;
+    getProperty(id, accessToken).then((property) => {
+      if (ignore || !property) return;
+
+      setDraft({
+        name: property.name ?? "",
+        address: property.address ?? "",
+        addressDetail: property.addressDetail ?? "",
+        area_m2: property.areaM2 == null ? "" : String(property.areaM2),
+        deposit: wonToManWon(property.deposit),
+        monthly_rent: wonToManWon(property.monthlyRent),
+        key_money: wonToManWon(property.keyMoney),
+        monthly_maintenance_fee: wonToManWon(property.monthlyManagementFee),
+      });
+      if (property.latitude != null && property.longitude != null) {
+        setMapPoint({ lat: property.latitude, lng: property.longitude });
+      }
+    });
+
+    return () => {
+      ignore = true;
+    };
+  }, []);
 
   function update(key: keyof ListingDraft, value: string) {
     setDraft((current) => ({ ...current, [key]: value }));
@@ -411,6 +507,7 @@ export default function NewListingPage() {
     await loadScript(postcodeSrc);
     const postcode = window.daum?.Postcode;
     if (!postcode) return;
+    if (propertyId !== null) return;
 
     new postcode({
       oncomplete: async (data) => {
@@ -421,77 +518,102 @@ export default function NewListingPage() {
     }).open();
   }
 
-async function registerProperty() {
-  const accessToken = window.localStorage.getItem("accessToken");
-  if (!mapPoint || !accessToken) return;
+  async function registerProperty() {
+    const accessToken = window.localStorage.getItem("accessToken");
+    if (!mapPoint || !accessToken) return;
 
-  const startupCondition = await getMyStartupCondition(accessToken);
-  if (!startupCondition) return;
+    if (propertyId !== null) {
+      const areaM2 = Number(draft.area_m2);
+      if (!draft.name.trim() || areaM2 <= 0) return;
 
-  const body = createPropertyBody(draft, mapPoint, startupCondition.startupConditionId);
-  if (!body) return;
+      const result = await updateProperty(
+        propertyId,
+        {
+          name: draft.name.trim(),
+          areaM2,
+          deposit: manWonToWon(draft.deposit),
+          monthlyRent: manWonToWon(draft.monthly_rent),
+          keyMoney: manWonToWon(draft.key_money),
+          monthlyManagementFee: manWonToWon(draft.monthly_maintenance_fee),
+        },
+        accessToken,
+      );
+      if (!result.ok) {
+        alert(result.message);
+        return;
+      }
 
-  const result = await createProperty(body, accessToken);
-  if (!result.ok) {
-    alert(result.failed.message || "매물을 등록하지 못했습니다.");
-    return;
+      router.push("/home");
+      return;
+    }
+
+    const startupCondition = await getMyStartupCondition(accessToken);
+    if (!startupCondition) return;
+
+    const body = createPropertyBody(draft, mapPoint, startupCondition.startupConditionId);
+    if (!body) return;
+
+    const result = await createProperty(body, accessToken);
+    if (!result.ok) {
+      alert(result.failed.message || "매물을 등록하지 못했습니다.");
+      return;
+    }
+
+    const started = await startAnalysis(
+      startupCondition.startupConditionId,
+      result.created.propertyId,
+      draft.name,
+      accessToken,
+    );
+    if (!started.ok) {
+      alert(started.message);
+      return;
+    }
+
+    router.push(`/analysis/loading?run=${started.analysisRunId}`);
   }
 
-  const started = await startAnalysis(
-    startupCondition.startupConditionId,
-    result.created.propertyId,
-    draft.name,
-    accessToken,
-  );
-  if (!started.ok) {
-    alert(started.message);
-    return;
+  async function startAnalysis(
+    startupConditionId: number,
+    propertyId: number,
+    title: string,
+    accessToken: string,
+  ) {
+    const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
+    const response = await fetch(`${baseUrl}/api/analyses`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({
+        startupConditionId,
+        candidatePropertyIds: [propertyId],
+        title: title.trim() || "매물 분석",
+      }),
+    });
+
+    if (response.status !== 202) {
+      const failed = (await response.json().catch(() => null)) as { message?: string } | null;
+      return { ok: false as const, message: failed?.message || "분석을 시작하지 못했습니다." };
+    }
+
+    const created = (await response.json()) as { analysisRunId: number };
+    return { ok: true as const, analysisRunId: created.analysisRunId };
   }
 
-  router.push(`/analysis/loading?run=${started.analysisRunId}`);
-}
-
-async function startAnalysis(
-  startupConditionId: number,
-  propertyId: number,
-  title: string,
-  accessToken: string,
-) {
-  const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
-  const response = await fetch(`${baseUrl}/api/analyses`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${accessToken}`,
-    },
-    body: JSON.stringify({
-      startupConditionId,
-      candidatePropertyIds: [propertyId],
-      title: title.trim() || "매물 분석",
-    }),
-  });
-
-  if (response.status !== 202) {
-    const failed = (await response.json().catch(() => null)) as { message?: string } | null;
-    return { ok: false as const, message: failed?.message || "분석을 시작하지 못했습니다." };
-  }
-
-  const created = (await response.json()) as { analysisRunId: number };
-  return { ok: true as const, analysisRunId: created.analysisRunId };
-}
-
-type KakaoLoginResponse = {
-  accessToken: string;
-  tokenType: string;
-  expiresIn: number;
-  isNewUser: boolean;
-  user: {
-    userId: number;
-    nickname: string;
-    email: string;
-    profileImageUrl: string;
+  type KakaoLoginResponse = {
+    accessToken: string;
+    tokenType: string;
+    expiresIn: number;
+    isNewUser: boolean;
+    user: {
+      userId: number;
+      nickname: string;
+      email: string;
+      profileImageUrl: string;
+    };
   };
-};
 
 
 
@@ -518,7 +640,7 @@ type KakaoLoginResponse = {
           <Button onClick={() => setStep("contract")}>다음으로</Button>
         ) : (
           <Button variant="brand" onClick={() => void registerProperty()}>
-            분석 시작하기
+            {propertyId === null ? "분석 시작하기" : "저장하기"}
           </Button>
         )}
       </div>

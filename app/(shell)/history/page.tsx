@@ -18,6 +18,7 @@ interface HistoryItem {
   detail: string;
   tag: string;
   isLiked: boolean;
+  names: string[];
 }
 
 interface ComparisonListResponse {
@@ -148,6 +149,7 @@ function mapComparisonItems(data: ComparisonListResponse): HistoryItem[] {
       detail,
       tag: props[0]?.name ? `${props[0].name} 포함` : `비교 #${item.comparisonConsultId}`,
       isLiked: false,
+      names: propNames
     };
   });
 }
@@ -272,11 +274,10 @@ export default function ComparisonHistoryPage() {
               className="flex items-center gap-1.5 text-xs sm:text-sm text-gray-600 hover:text-gray-900 cursor-pointer select-none"
             >
               <span
-                className={`w-4 h-4 rounded-full flex items-center justify-center border transition-colors ${
-                  onlyLiked
+                className={`w-4 h-4 rounded-full flex items-center justify-center border transition-colors ${onlyLiked
                     ? 'bg-[#1D74F5] border-[#1D74F5] text-white'
                     : 'border-gray-300 text-gray-400 bg-white'
-                }`}
+                  }`}
               >
                 <svg className="w-2.5 h-2.5" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
@@ -336,9 +337,12 @@ export default function ComparisonHistoryPage() {
                     </p>
                   )}
                   <div
-                    onClick={() =>
-                      router.push(`/history/${item.comparisonConsultId}`)
-                    }
+                    onClick={() => {
+                      const params = new URLSearchParams();
+                      params.set("comparisonConsultId", String(item.comparisonConsultId));
+                      item.names.forEach((name) => params.append("item", name));
+                      router.push(`/compare/result?${params.toString()}`);
+                    }}
                     className="border border-gray-200 rounded-2xl px-6 py-5 flex items-center justify-between hover:border-gray-300 transition-all bg-white cursor-pointer"
                   >
                     <div>

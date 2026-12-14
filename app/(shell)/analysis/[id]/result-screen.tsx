@@ -101,9 +101,10 @@ type PropertyAnalysis = {
     monthlyManagementFee: number;
     expectedMonthlySales: number;
   };
-  monthlyProfitForecast: {
-    month: string;
-    operatingProfitWon: number;
+  quarterlyProfitForecast: {
+    quarterCode: string;
+    quarterLabel: string;
+    monthlyOperatingProfitWon: number;
   }[];
   commercialTrend: {
     points: {
@@ -371,14 +372,6 @@ function hasPoint(values: (number | null)[]) {
   return values.some((value) => value !== null);
 }
 
-function profitByCalendarMonth(points: PropertyAnalysis["monthlyProfitForecast"] | null | undefined) {
-  const values = Array.from({ length: 12 }, () => null as number | null);
-  (points ?? []).forEach((point) => {
-    const month = Number(point.month.slice(5, 7));
-    if (month >= 1 && month <= 12) values[month - 1] = point.operatingProfitWon;
-  });
-  return values;
-}
 
 function profitFromCashFlows(flows: CashFlow[]) {
   const values = Array.from({ length: 12 }, () => null as number | null);
@@ -684,9 +677,16 @@ export function AnalysisResultScreen() {
     setSaved(true);
   }
 
-  const profitValues = hasPoint(profitByCalendarMonth(analysis?.monthlyProfitForecast))
-    ? profitByCalendarMonth(analysis?.monthlyProfitForecast)
-    : profitFromCashFlows(cashFlows);
+  const profitPoints = analysis?.quarterlyProfitForecast ?? [];
+  const profitValues =
+    profitPoints.length > 0
+      ? profitPoints.map((point) => point.monthlyOperatingProfitWon)
+      : profitFromCashFlows(cashFlows);
+  const profitLabels =
+    profitPoints.length > 0
+      ? profitPoints.map((point) => point.quarterLabel || quarterLabel(point.quarterCode))
+      : undefined;
+
   const commercialPoints = analysis?.commercialTrend?.points ?? [];
   const scaledProfit = scaleToAxis([profitValues])[0];
   const scaledSales = scaleToAxis([commercialPoints.map((point) => point.reportedSalesAmountWon)])[0];
@@ -727,16 +727,23 @@ export function AnalysisResultScreen() {
           <section className="analysis-block">
             <h2 className="analysis-block-title">예상 월 수익</h2>
             {hasPoint(profitValues) ? (
-              <MonthChart
-                series={[
-                  {
-                    label: "예상 월 수익",
-                    color: "#186ded",
-                    marker: "/icon.svg/chart-marker-blue.svg",
-                    values: scaledProfit,
-                  },
-                ]}
-              />
+              <section className="analysis-block">
+                <h2 className="analysis-block-title">예상 월 수익</h2>
+                {hasPoint(profitValues) ? (
+                  <MonthChart
+                    labels={profitLabels}
+                    series={[
+                      {
+                        label: "예상 월 수익",
+                        color: "#186ded",
+                        marker: "/icon.svg/chart-marker-blue.svg",
+                        values: scaledProfit,
+                      },
+                    ]}
+                  />
+                ) : null}
+              </section>
+
             ) : null}
           </section>
           <section className="analysis-block">
@@ -755,8 +762,15 @@ export function AnalysisResultScreen() {
                   ]}
                 />
                 <MonthChart
+                  tall
                   labels={commercialPoints.map((point) => quarterLabel(point.quarterCode))}
                   series={[
+                    {
+                      label: "매출 추이",
+                      color: "#186ded",
+                      marker: "/icon.svg/chart-marker-blue.svg",
+                      values: scaledSales,
+                    },
                     {
                       label: "개업률",
                       color: "#00bf63",

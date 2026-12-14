@@ -251,6 +251,45 @@ export default function HomeDashboardPage() {
     fetchDashboardData();
   }, [fetchDashboardData]);
 
+  async function openPropertyResult(propertyId: string) {
+    const listRes = await authFetch("/api/analyses");
+    if (!listRes.ok) return;
+
+    const json = await listRes.json();
+    const analyses = Array.isArray(json.analyses) ? json.analyses : [];
+
+    for (const run of analyses) {
+      if (run.status && run.status !== "COMPLETED") continue;
+      const rows = Array.isArray(run.properties) ? run.properties : [];
+      const row = rows.find(
+        (property: { candidatePropertyId?: number; propertyId?: number }) =>
+          String(property.candidatePropertyId ?? property.propertyId) === propertyId,
+      );
+      if (!row) continue;
+
+      if (row.propertyAnalysisId) {
+        router.push(`/analysis/${row.propertyAnalysisId}`);
+        return;
+      }
+
+      const analysisId = run.analysisId ?? run.analysisRunId;
+      if (!analysisId) continue;
+
+      const detailRes = await authFetch(`/api/analysis/${analysisId}`);
+      if (!detailRes.ok) continue;
+
+      const detail = await detailRes.json();
+      const detailRow = (detail.properties ?? []).find(
+        (property: { propertyId?: number; candidatePropertyId?: number }) =>
+          String(property.propertyId ?? property.candidatePropertyId) === propertyId,
+      );
+      if (detailRow?.propertyAnalysisId) {
+        router.push(`/analysis/${detailRow.propertyAnalysisId}`);
+        return;
+      }
+    }
+  }
+
   const handleTabChange = (tab: 'conditions' | 'properties') => {
     setActiveTab(tab);
     setSearchQuery('');
@@ -351,11 +390,10 @@ export default function HomeDashboardPage() {
           <button
             type="button"
             onClick={() => handleTabChange('conditions')}
-            className={`px-6 py-3 text-sm font-semibold transition-all relative cursor-pointer ${
-              activeTab === 'conditions'
-                ? 'text-[#1D74F5]'
-                : 'text-gray-600 hover:text-gray-900'
-            }`}
+            className={`px-6 py-3 text-sm font-semibold transition-all relative cursor-pointer ${activeTab === 'conditions'
+              ? 'text-[#1D74F5]'
+              : 'text-gray-600 hover:text-gray-900'
+              }`}
           >
             내 조건 목록
             {activeTab === 'conditions' && (
@@ -366,11 +404,10 @@ export default function HomeDashboardPage() {
           <button
             type="button"
             onClick={() => handleTabChange('properties')}
-            className={`px-6 py-3 text-sm font-semibold transition-all relative cursor-pointer ${
-              activeTab === 'properties'
-                ? 'text-[#1D74F5]'
-                : 'text-gray-600 hover:text-gray-900'
-            }`}
+            className={`px-6 py-3 text-sm font-semibold transition-all relative cursor-pointer ${activeTab === 'properties'
+              ? 'text-[#1D74F5]'
+              : 'text-gray-600 hover:text-gray-900'
+              }`}
           >
             내 매물 목록
             {activeTab === 'properties' && (
@@ -407,11 +444,10 @@ export default function HomeDashboardPage() {
               className="flex items-center gap-1.5 text-xs sm:text-sm text-gray-600 hover:text-gray-900 cursor-pointer select-none"
             >
               <span
-                className={`w-4 h-4 rounded-full flex items-center justify-center border transition-colors ${
-                  onlyLiked
-                    ? 'bg-[#1D74F5] border-[#1D74F5] text-white'
-                    : 'border-gray-300 text-gray-400 bg-white'
-                }`}
+                className={`w-4 h-4 rounded-full flex items-center justify-center border transition-colors ${onlyLiked
+                  ? 'bg-[#1D74F5] border-[#1D74F5] text-white'
+                  : 'border-gray-300 text-gray-400 bg-white'
+                  }`}
               >
                 <svg className="w-2.5 h-2.5" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
@@ -531,7 +567,7 @@ export default function HomeDashboardPage() {
                       {item.date}
                     </p>
                   )}
-                  <div className="border border-gray-200 rounded-2xl px-6 py-5 flex items-center justify-between hover:border-gray-300 transition-all bg-white">
+                  <div onClick={() => void openPropertyResult(item.id)} className="border border-gray-200 rounded-2xl px-6 py-5 flex items-center justify-between hover:border-gray-300 transition-all bg-white">
                     <div>
                       <h3 className="text-base font-bold text-gray-900 mb-1.5">
                         {item.title}
@@ -541,7 +577,7 @@ export default function HomeDashboardPage() {
                       </p>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2" onClick={(event) => event.stopPropagation()}>
                       <button
                         type="button"
                         onClick={() => togglePropertyLike(item.id)}
@@ -565,7 +601,7 @@ export default function HomeDashboardPage() {
 
                       <button
                         type="button"
-                        onClick={() => router.push(`/properties/edit/${item.id}`)}
+                        onClick={() => router.push(`/listings/new?edit=${item.id}`)}
                         className="px-3.5 py-2 bg-[#F4F5F7] hover:bg-gray-200 text-xs font-medium text-gray-700 rounded-lg transition-colors cursor-pointer"
                       >
                         수정
@@ -596,11 +632,10 @@ export default function HomeDashboardPage() {
               key={page}
               type="button"
               onClick={() => setCurrentPage(page)}
-              className={`w-7 h-7 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
-                currentPage === page
-                  ? 'bg-[#18181B] text-white'
-                  : 'text-gray-600 hover:bg-gray-100'
-              }`}
+              className={`w-7 h-7 rounded-md text-xs font-semibold transition-colors cursor-pointer ${currentPage === page
+                ? 'bg-[#18181B] text-white'
+                : 'text-gray-600 hover:bg-gray-100'
+                }`}
             >
               {page}
             </button>
