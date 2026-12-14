@@ -221,19 +221,27 @@ type CashFlowResponse = {
   salesDeclineRate: number;
   cashFlows: CashFlow[];
 };
-
-function isNotDepleted(detail: StressDetail) {
+function isNotDepleted(detail: Pick<StressDetail, "depletionStatus" | "depletionMonthIndex">) {
   return detail.depletionStatus === "NOT_DEPLETED" || detail.depletionMonthIndex === null;
 }
 
-function survivalLabel(detail: StressDetail) {
+function survivalLabel(detail: Pick<StressDetail, "depletionStatus" | "depletionMonthIndex">) {
   if (isNotDepleted(detail)) return "12개월 이상";
   return `창업 후 ${detail.depletionMonthIndex}개월 차`;
 }
 
-function depletionLabel(detail: StressDetail) {
+function depletionLabel(detail: Pick<StressDetail, "depletionStatus" | "depletionMonthIndex">) {
   if (isNotDepleted(detail)) return "12개월 내 미소진";
   return `창업 후 ${detail.depletionMonthIndex}개월 차`;
+}
+
+function scenarioCell(scenario: StressScenario, month?: CashFlow) {
+  return {
+    sales: month ? manWon(month.sales) : "—",
+    profit: month ? signedManWon(month.sales - month.variableCost - month.fixedCost) : "—",
+    survival: survivalLabel(scenario),
+    depletion: depletionLabel(scenario),
+  };
 }
 
 function monthValue(cashFlows: CashFlow[], pick: (row: CashFlow) => number) {
@@ -573,6 +581,7 @@ export function AnalysisResultScreen() {
   const [scenarios, setScenarios] = useState<StressScenario[]>([]);
   const [stressDetail, setStressDetail] = useState<StressDetail | null>(null);
   const [cashFlows, setCashFlows] = useState<CashFlow[]>([]);
+  const [scenarioCells, setScenarioCells] = useState<Record<number, ReturnType<typeof scenarioCell>>>({});
   const [consultation, setConsultation] = useState<PropertyConsultation | null>(null);
   const [consultationError, setConsultationError] = useState<string | null>(null);
   const [consultationLoading, setConsultationLoading] = useState(false);
@@ -599,14 +608,34 @@ export function AnalysisResultScreen() {
       if (ignore) return;
       setScenarios(result);
 
-      const scenario = result.find((item) => item.salesDeclineRate === rate);
-      if (!scenario) return;
+      const loaded = await Promise.all(
+        result.map(async (scenario) => {
+          const flows = await getCashFlows(scenario.stressTestId, accessToken);
+          return { scenario, flows };
+        }),
+      );
+      if (ignore) return;
 
-      const detail = await getStressDetail(propertyAnalysisId, scenario.stressTestId, accessToken);
-      if (!ignore) setStressDetail(detail);
+      setScenarioCells(
+        Object.fromEntries(
+          loaded.map(({ scenario, flows }) => [
+            scenario.salesDeclineRate,
+            scenarioCell(scenario, flows[0]),
+          ]),
+        ),
+      );
 
-      const flows = await getCashFlows(scenario.stressTestId, accessToken);
-      if (!ignore) setCashFlows(flows);
+      const selected = loaded.find(({ scenario }) => scenario.salesDeclineRate === rate);
+      if (!selected) {
+        setStressDetail(null);
+        setCashFlows([]);
+        return;
+      }
+
+      const detail = await getStressDetail(propertyAnalysisId, selected.scenario.stressTestId, accessToken);
+      if (ignore) return;
+      setStressDetail(detail);
+      setCashFlows(selected.flows);
     });
 
     return () => {
@@ -830,9 +859,20 @@ export function AnalysisResultScreen() {
             ))}
           </div>
           <div className="summary-row">
-            {/* 예상 매출과 월 손익*/}
-            <SummaryCard label="예상 매출" value="" tone="brand" />
-            <SummaryCard label="월 손익" value="" tone="brand" />
+            <SummaryCard
+              label="예상 매출"
+              value={cashFlows[0] ? manWon(cashFlows[0].sales) : ""}
+              tone="brand"
+            />
+            <SummaryCard
+              label="월 손익"
+              value={
+                cashFlows[0]
+                  ? signedManWon(cashFlows[0].sales - cashFlows[0].variableCost - cashFlows[0].fixedCost)
+                  : ""
+              }
+              tone="brand"
+            />
             <SummaryCard label="생존 가능 기간" value={stressDetail ? survivalLabel(stressDetail) : ""} tone="brand" />
             <SummaryCard label="자금 소진 예상 일자" value={stressDetail ? depletionLabel(stressDetail) : ""} tone="brand" />
           </div>
@@ -866,9 +906,36 @@ export function AnalysisResultScreen() {
           </section>
           <section className="analysis-block">
             <h2 className="analysis-block-title">시나리오 비교</h2>
-            <AnalysisPanel>
-              <span className="analysis-panel-slot" />
-            </AnalysisPanel>
+            <div className="scenario-table">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">매출 감소율</th>
+                    <th scope="col">0%</th>
+                    <th scope="col">10%</th>
+                    <th scope="col">20%</th>
+                    <th scope="col">30%</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(
+                    [
+                      ["예상 매출", "sales"],
+                      ["월 손익", "profit"],
+                      ["생존 가능 기간", "survival"],
+                      ["자금 소진 예상 일자", "depletion"],
+                    ] as const
+                  ).map(([label, key]) => (
+                    <tr key={label}>
+                      <th scope="row">{label}</th>
+                      {[0, 10, 20, 30].map((rate) => (
+                        <td key={rate}>{scenarioCells[rate]?.[key] ?? "—"}</td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </section>
           <ResultActions saved={saved} near onSave={markSaved} onLeave={() => setLeaveOpen(true)} />
         </>

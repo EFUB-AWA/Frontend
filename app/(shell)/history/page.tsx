@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 
 interface ComparedProperty {
   propertyId: number;
+  analysisRunId?: number;
   name: string;
 }
 
@@ -13,6 +14,7 @@ interface HistoryItem {
   id: string;
   comparisonConsultId: number;
   analysisRunId: number;
+  analysisRunIds: number[];
   date: string;
   title: string;
   detail: string;
@@ -128,6 +130,7 @@ function formatDate(raw?: string): string {
 
 function mapComparisonItems(data: ComparisonListResponse): HistoryItem[] {
   const list = Array.isArray(data.consultations) ? data.consultations : [];
+
   return list.map((item) => {
     const props = Array.isArray(item.properties) ? item.properties : [];
     const propNames = props.map((p) => p.name).filter(Boolean);
@@ -140,10 +143,18 @@ function mapComparisonItems(data: ComparisonListResponse): HistoryItem[] {
         ? `비교 매물 ${propNames.length}곳 · ${propNames.join(' · ')}`
         : `분석 실행 #${item.analysisRunId ?? '-'}`;
 
+  
+    const runIds = [...new Set(
+      props
+        .map((property) => property.analysisRunId)
+        .filter((id): id is number => typeof id === 'number' && id > 0)
+    )];
+
     return {
       id: String(item.comparisonConsultId),
       comparisonConsultId: item.comparisonConsultId,
-      analysisRunId: item.analysisRunId ?? 0,
+      analysisRunId: runIds[0] ?? 0,
+      analysisRunIds: runIds,
       date: formatDate(item.completedAt),
       title,
       detail,
@@ -170,6 +181,9 @@ export default function ComparisonHistoryPage() {
 
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [showToast, setShowToast] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+
 
   const fetchComparisons = useCallback(
     async ({ cursor, append }: { cursor?: number | null; append: boolean }) => {
@@ -229,16 +243,38 @@ export default function ComparisonHistoryPage() {
     );
   };
 
-  const handleConfirmDelete = () => {
-    if (!deleteId) return;
+  const handleConfirmDelete = async () => {
+    if (!deleteId || isDeleting) return;
 
-    setHistoryList((prev) => prev.filter((item) => item.id !== deleteId));
-    setDeleteId(null);
-    setShowToast(true);
+    const target = historyList.find((item) => item.id === deleteId);
+    if (!target || target.analysisRunIds.length === 0) {
+      setDeleteError('삭제할 분석 ID가 응답에 없습니다.');
+      return;
+    }
 
-    setTimeout(() => {
-      setShowToast(false);
-    }, 2500);
+    setIsDeleting(true);
+    setDeleteError(null);
+
+    try {
+      for (const runId of target.analysisRunIds) {
+        const res = await authFetch(`/api/analysis/${runId}`, { method: 'DELETE' });
+        if (res.status === 204) continue;
+
+        const errJson = await res.json().catch(() => null);
+        throw new Error(errJson?.message || `비교 이력 삭제 실패 (${res.status})`);
+      }
+
+      setHistoryList((prev) => prev.filter((item) => item.id !== deleteId));
+      setDeleteId(null);
+      setShowToast(true);
+      setTimeout(() => setShowToast(false), 2500);
+    } catch (err) {
+      setDeleteError(
+        err instanceof Error ? err.message : '비교 이력을 삭제하는 중 오류가 발생했습니다.'
+      );
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   const filteredHistory = useMemo(() => {
@@ -275,8 +311,8 @@ export default function ComparisonHistoryPage() {
             >
               <span
                 className={`w-4 h-4 rounded-full flex items-center justify-center border transition-colors ${onlyLiked
-                    ? 'bg-[#1D74F5] border-[#1D74F5] text-white'
-                    : 'border-gray-300 text-gray-400 bg-white'
+                  ? 'bg-[#1D74F5] border-[#1D74F5] text-white'
+                  : 'border-gray-300 text-gray-400 bg-white'
                   }`}
               >
                 <svg className="w-2.5 h-2.5" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
@@ -385,7 +421,10 @@ export default function ComparisonHistoryPage() {
 
                       <button
                         type="button"
-                        onClick={() => setDeleteId(item.id)}
+                        onClick={() => {
+                          setDeleteError(null);
+                          setDeleteId(item.id);
+                        }}
                         className="px-3.5 py-2 bg-[#F4F5F7] hover:bg-gray-200 text-xs font-medium text-gray-700 rounded-lg transition-colors cursor-pointer"
                       >
                         삭제
@@ -432,6 +471,10 @@ export default function ComparisonHistoryPage() {
               삭제한 분석 결과는 복구할 수 없어요.
             </p>
 
+            {deleteError && (
+              <p className="text-sm text-red-600 mb-4">{deleteError}</p>
+            )}
+
             <div className="grid grid-cols-2 gap-2.5">
               <button
                 type="button"
@@ -442,10 +485,11 @@ export default function ComparisonHistoryPage() {
               </button>
               <button
                 type="button"
+                disabled={isDeleting}
                 onClick={handleConfirmDelete}
                 className="py-3.5 bg-[#111111] hover:bg-black text-white font-semibold text-sm rounded-xl transition-colors cursor-pointer"
               >
-                확인
+                {isDeleting ? '삭제 중...' : '확인'}
               </button>
             </div>
           </div>

@@ -581,6 +581,60 @@ body {
   line-height: 22px;
 }
 
+/*시나리오 테스트*/
+
+.scenario-table {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid #eaecf1;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.scenario-table table {
+  width: 100%;
+  min-width: 960px;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+}
+
+.scenario-table th,
+.scenario-table td {
+  height: 56px;
+  padding: 0 20px;
+  border-bottom: 1px solid #d5d9e4;
+  color: #0f0f0f;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 22px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.scenario-table thead th {
+  height: 48px;
+  background: #eff7ff;
+  font-weight: 600;
+}
+
+.scenario-table thead th:first-child,
+.scenario-table tbody th {
+  width: 240px;
+  color: #656a7a;
+  text-align: left;
+}
+
+.scenario-table tbody th {
+  background: #f5f7fa;
+  font-weight: 500;
+}
+
+.scenario-table tr:last-child th,
+.scenario-table tr:last-child td {
+  border-bottom: 0;
+}
+
 /* 피그마 자금 구성 GraphContainer.*/
 .fund-chart {
   position: relative;
